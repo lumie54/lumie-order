@@ -309,6 +309,7 @@ const CONFIG = {
   SHEET_URL: "https://script.google.com/macros/s/AKfycbypIdAUuQc6P793mJFNderKR2ymg_kFJniK6cOR-M3M9ej1Nj34TeaeFNML5tRGpUFU/exec",
   SHIP: { normal: 4000, island: 7000, addl: 0 },
   FREE_SHIP_MIN: 150000,          // 이번 결제 상품이 이 금액 이상이면 무료배송
+  FREE_SHIP_DAYS: ["2026-11-29"], // 이 날(한국시간)은 모든 주문 무료배송 — 끝나면 자동으로 원래 배송비
   CARD_VAT_RATE: 0.10,            // 카드결제 부가세 (상품금액 기준)
   RETURN_PAGE: "pay",             // 카드 결제 후 돌아올 파일명
   CAT: "lalila",                  // 주문 데이터 cat (라릴라 재고·집계와 같이 묶임)
@@ -624,7 +625,8 @@ $("fAdd").onclick = async () => {
 
 function picked(){ return [...document.querySelectorAll("#items .chk:checked")].map(c => DATA.items[c.dataset.i]); }
 function goodsOf(list){ return list.reduce((s,it)=>s+it.price*it.qty, 0); }
-function isFree(goods){ return CUSTOMS || goods >= CONFIG.FREE_SHIP_MIN; }   // 해외배송 방송 날은 전부 무료배송
+function freeDay(){ const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10); return (CONFIG.FREE_SHIP_DAYS||[]).includes(d); }
+function isFree(goods){ return CUSTOMS || freeDay() || goods >= CONFIG.FREE_SHIP_MIN; }   // 해외배송 방송 날은 전부 무료배송
 function shipFee(goods){ if(!goods) return 0; if(isFree(goods)) return 0; return CONFIG.SHIP[SHIP] || 0; }
 function vatOf(goods){ return PAY==="카드" ? Math.round(goods*CONFIG.CARD_VAT_RATE) : 0; }
 
@@ -637,6 +639,7 @@ function calc(){
   document.querySelectorAll("[data-s]").forEach(b => { b.classList.toggle("on", !free && b.dataset.s===SHIP); b.disabled = free; });
   document.querySelectorAll("[data-p]").forEach(b => b.classList.toggle("on", b.dataset.p===PAY));
   $("shipMsg").textContent = CUSTOMS ? "🎉 오늘은 모든 주문 무료배송이에요! (해외배송 · 약 2주 소요)"
+    : freeDay() ? "🎉 오늘은 모든 주문 무료배송이에요!"
     : free ? `🎉 ${won(CONFIG.FREE_SHIP_MIN)} 넘어서 배송비는 저희가 낼게요!`
     : SHIP==="addl" ? (DATA.orderedToday ? "오늘 먼저 결제하신 주문이 있어서 같이 묶어 보내드려요." : "오늘 이미 결제한 주문이 있을 때만 골라주세요.")
     : `상품 금액이 ${won(CONFIG.FREE_SHIP_MIN)} 이상이면 배송비가 없어요.`;
