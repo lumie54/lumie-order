@@ -310,6 +310,7 @@ const CONFIG = {
   SHIP: { normal: 4000, island: 7000, addl: 0 },
   FREE_SHIP_MIN: 150000,          // 이번 결제 상품이 이 금액 이상이면 무료배송
   FREE_SHIP_DAYS: ["2026-11-29", "2026-11-30"], // 이 날(한국시간)은 모든 주문 무료배송 — 끝나면 자동으로 원래 배송비
+  SHIP_DAY: { "2026-12-03": "12/7(월)", "2026-12-04": "12/7(월)" }, // 이 날(한국시간) 주문서는 출고일 안내 — 끝나면 자동으로 원래 안내
   CARD_VAT_RATE: 0.10,            // 카드결제 부가세 (상품금액 기준)
   RETURN_PAGE: "pay",             // 카드 결제 후 돌아올 파일명
   CAT: "lalila",                  // 주문 데이터 cat (라릴라 재고·집계와 같이 묶임)
@@ -798,6 +799,13 @@ $("again").onclick = () => {
   let n = DATA && DATA.nick; try{ n = n || localStorage.getItem(NICK_KEY); }catch(e){}
   n ? openNick(n) : show("sSearch");
 };
+
+/* 날짜별 출고일 안내 (CONFIG.SHIP_DAY) */
+(function applyShipDay(){
+  const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+  const s = (CONFIG.SHIP_DAY||{})[d]; if(!s) return;
+  $("domNote").innerHTML = `🚚 오늘 주문 상품은 <b>다음 주 ${s} 출고</b>돼요.`;
+})();
 
 /* 해외배송(통관부호) 켜짐 여부 */
 (async function loadCustoms(){
