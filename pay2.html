@@ -323,6 +323,7 @@ const CONFIG = {
   MAX_QTY: 20,
   LEAD_WEEKS: 2,                  // 출고 소요(주). 0 이면 기존 "다음 주에 바로 출고" 안내
   SHIP_DAY: { "2026-12-03": "12/7(월)", "2026-12-04": "12/7(월)" }, // 이 날(한국시간)은 LEAD_WEEKS 대신 출고일 안내 — 끝나면 자동 복귀
+  LEAD_DAY: { "2026-12-06": "1~2주" },   // 이 날(한국시간)은 LEAD_WEEKS 대신 "출고까지 약 OO" 안내 — 끝나면 자동 복귀
 };
 
 const $ = id => document.getElementById(id);
@@ -641,7 +642,7 @@ $("submit").onclick = async () => {
           (free.length ? "[직접입력 확인필요: " + free.map(m => codeLabel(m.code) + " " + won(m.price)).join(" / ") + "]" : "") +
           " " + $("cReq").value.trim()).trim(),
     items: CART.map(itemText).join(", ") + (addl ? " [추가주문]" : ""),
-    goods, ship, vat, total, agree: CONFIG.AGREE + (shipDay() ? ` · ${shipDay()} 출고 안내 확인` : CONFIG.LEAD_WEEKS ? ` · 출고 약 ${CONFIG.LEAD_WEEKS}주 안내 확인` : ""), pay: PAY, oid: curOid,
+    goods, ship, vat, total, agree: CONFIG.AGREE + (shipDay() ? ` · ${shipDay()} 출고 안내 확인` : leadTxt() ? ` · 출고 약 ${leadTxt()} 안내 확인` : ""), pay: PAY, oid: curOid,
     replace: prev && prev.oid && !$("pendNote").hidden ? prev.oid : "",   // 되살린 미결제 카드주문은 서버가 '대체됨' 처리
     cat: CONFIG.CAT,
   };
@@ -730,7 +731,8 @@ loadCat(true).catch(() => {});
 setInterval(liveTick, CAT_TTL);
 document.addEventListener("visibilitychange", () => { if(!document.hidden) liveTick(); });
 
-/* 출고 소요 안내 (CONFIG.LEAD_WEEKS / 날짜별 CONFIG.SHIP_DAY) */
+/* 출고 소요 안내 (CONFIG.LEAD_WEEKS / 날짜별 CONFIG.SHIP_DAY · CONFIG.LEAD_DAY) */
+function leadTxt(){ const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10); return (CONFIG.LEAD_DAY||{})[d] || (CONFIG.LEAD_WEEKS ? CONFIG.LEAD_WEEKS + "주" : ""); }
 function shipDay(){ const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10); return (CONFIG.SHIP_DAY||{})[d] || ""; }
 (function applyLead(){
   const s = shipDay();
@@ -742,11 +744,12 @@ function shipDay(){ const d = new Date(Date.now() + 9*3600*1000).toISOString().s
     $("leadPol").hidden = false;
     return;
   }
-  const w = CONFIG.LEAD_WEEKS; if(!w) return;
-  $("domNote").innerHTML = `🚚 오늘 주문 상품은 <b>출고까지 약 ${w}주</b> 걸려요.<br>순서대로 꼼꼼히 챙겨서 보내드릴게요.`;
-  document.querySelectorAll(".leadAg").forEach(e => e.innerHTML = ` · <b>출고 약 ${w}주</b>`);
-  document.querySelectorAll(".leadDone").forEach(e => e.innerHTML = `<br>오늘 주문은 <b>출고까지 약 ${w}주</b> 걸려요.`);
-  $("leadPol").innerHTML = `오늘 방송 상품은 주문 후 <b>출고까지 약 ${w}주</b> 소요됩니다.`;
+  const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+  const w = (CONFIG.LEAD_DAY||{})[d] || (CONFIG.LEAD_WEEKS ? CONFIG.LEAD_WEEKS + "주" : ""); if(!w) return;
+  $("domNote").innerHTML = `🚚 오늘 주문 상품은 <b>출고까지 약 ${w}</b> 걸려요.<br>순서대로 꼼꼼히 챙겨서 보내드릴게요.`;
+  document.querySelectorAll(".leadAg").forEach(e => e.innerHTML = ` · <b>출고 약 ${w}</b>`);
+  document.querySelectorAll(".leadDone").forEach(e => e.innerHTML = `<br>오늘 주문은 <b>출고까지 약 ${w}</b> 걸려요.`);
+  $("leadPol").innerHTML = `오늘 방송 상품은 주문 후 <b>출고까지 약 ${w}</b> 소요됩니다.`;
   $("leadPol").hidden = false;
 })();
 

@@ -311,6 +311,7 @@ const CONFIG = {
   FREE_SHIP_MIN: 150000,          // 이번 결제 상품이 이 금액 이상이면 무료배송
   FREE_SHIP_DAYS: ["2026-11-29", "2026-11-30"], // 이 날(한국시간)은 모든 주문 무료배송 — 끝나면 자동으로 원래 배송비
   SHIP_DAY: { "2026-12-03": "12/7(월)", "2026-12-04": "12/7(월)" }, // 이 날(한국시간) 주문서는 출고일 안내 — 끝나면 자동으로 원래 안내
+  LEAD_DAY: { "2026-12-06": "1~2주" },   // 이 날(한국시간) 주문서는 "출고까지 약 OO" 안내 — 끝나면 자동으로 원래 안내
   CARD_VAT_RATE: 0.10,            // 카드결제 부가세 (상품금액 기준)
   RETURN_PAGE: "pay",             // 카드 결제 후 돌아올 파일명
   CAT: "lalila",                  // 주문 데이터 cat (라릴라 재고·집계와 같이 묶임)
@@ -745,7 +746,7 @@ $("submit").onclick = async () => {
             (manF.length ? "[직접입력 확인필요: " + manF.map(m => codeLabel(m.code) + " " + won(m.price)).join(" / ") + "]" : "") +
             " " + $("cReq").value.trim()).trim(),
       items: [c.items, ...MAN.map(manText)].filter(Boolean).join(", ") + (addl ? " [추가주문]" : ""),
-      goods, ship, vat, total, agree: CONFIG.AGREE, pay: PAY, oid: curOid,
+      goods, ship, vat, total, agree: CONFIG.AGREE + (leadDay() ? ` · 출고 약 ${leadDay()} 안내 확인` : ""), pay: PAY, oid: curOid,
       replace: c.replace || "", cat: CONFIG.CAT,
     };
     await fetch(CONFIG.SHEET_URL, { method:"POST", mode:"no-cors", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(order) });
@@ -800,9 +801,12 @@ $("again").onclick = () => {
   n ? openNick(n) : show("sSearch");
 };
 
-/* 날짜별 출고일 안내 (CONFIG.SHIP_DAY) */
+/* 날짜별 출고일 안내 (CONFIG.SHIP_DAY / CONFIG.LEAD_DAY) */
+function leadDay(){ const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10); return (CONFIG.LEAD_DAY||{})[d] || ""; }
 (function applyShipDay(){
   const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+  const L = (CONFIG.LEAD_DAY||{})[d];
+  if(L){ $("domNote").innerHTML = `🚚 오늘 주문 상품은 <b>출고까지 약 ${L}</b> 걸려요.<br>순서대로 꼼꼼히 챙겨서 보내드릴게요.`; return; }
   const s = (CONFIG.SHIP_DAY||{})[d]; if(!s) return;
   $("domNote").innerHTML = `🚚 오늘 주문 상품은 <b>다음 주 ${s} 출고</b>돼요.`;
 })();
