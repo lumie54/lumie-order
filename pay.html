@@ -362,10 +362,12 @@ async function search(){
   if(!q){ $("q").focus(); return; }
   dim(true, "닉네임 찾는 중…");
   try{
-    let j = await api("cmtsearch", { q });
+    // items:1 → 닉네임과 주문상품을 한 번에 받음 (12/6 속도 개선)
+    let j = await api("cmtsearch", { q, items: 1 });
     let list = (j.ok && j.nicks) || [];
     // 띄어쓰기 때문에 못 찾으면 띄어쓰기 빼고 한 번 더
-    if(!list.length && /\s/.test(q)){ j = await api("cmtsearch", { q: q.replace(/\s+/g,"") }); list = (j.ok && j.nicks) || []; }
+    if(!list.length && /\s/.test(q)){ j = await api("cmtsearch", { q: q.replace(/\s+/g,""), items: 1 }); list = (j.ok && j.nicks) || []; }
+    const pre = (j && j.details) || {};
     if(!list.length){
       $("nicks").innerHTML = `<p class="empty">'${esc(q)}'(으)로 찾은 댓글주문이 아직 없어요.<br>글자 수를 줄이거나 잠시 뒤 다시 찾아보세요.<br>그래도 없으면 아래 <b>직접 담아서 주문하기</b>를 눌러주세요.</p>`;
       $("nickWarn").hidden = true; dim(false); return;
@@ -373,7 +375,7 @@ async function search(){
     // 닉네임마다 주문 상품을 미리 불러와서 보여줌 → 내 주문인지 상품으로 알아볼 수 있게
     dim(true, "주문 상품 확인 중…");
     const top = list.slice(0, 6);
-    const det = await Promise.all(top.map(n => api("cmtitems", { nick: n }).catch(() => null)));
+    const det = await Promise.all(top.map(n => pre[n] ? pre[n] : api("cmtitems", { nick: n }).catch(() => null)));
     // 기본 이름이 입력과 정확히 같은 것을 맨 위로
     const rows = top.map((n,i) => ({ n, d: det[i] && det[i].ok ? det[i] : null, exact: normQ(nickBase(n)) === normQ(q) || normQ(n) === normQ(q) }))
                     .sort((a,b) => (b.exact - a.exact));
