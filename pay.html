@@ -262,8 +262,16 @@ footer{text-align:center;color:var(--sub);font-size:11.5px;margin-top:28px;lette
         <button data-p="카드"><small>카드결제</small><b id="vatLbl">부가세 10%</b></button>
       </div>
 
+      <div id="cpBox" hidden style="margin-top:20px;">
+        <div class="sec">🎟 할인쿠폰</div>
+        <div class="line2"><input type="text" id="cpCode" placeholder="쿠폰번호" autocomplete="off" autocapitalize="characters" maxlength="20">
+          <button class="btn-sm" id="cpBtn">적용</button></div>
+        <p class="hint" id="cpMsg">쿠폰번호가 있으면 넣고 '적용'을 눌러주세요. (주문 1건에 1장)</p>
+      </div>
+
       <div class="sum">
         <div class="r"><span>상품 금액</span><b id="sGoods">0원</b></div>
+        <div class="r" id="cpRow" hidden style="color:var(--accent-dark)"><span>쿠폰 할인</span><b id="sCp">0원</b></div>
         <div class="r"><span>배송비</span><b id="sShip">0원</b></div>
         <div class="r" id="vatRow" hidden><span>카드 부가세</span><b id="sVat">0원</b></div>
         <div class="r tot"><span id="sTotLbl">입금하실 금액</span><b id="sTot">0원</b></div>
@@ -312,6 +320,7 @@ const CONFIG = {
   FREE_SHIP_DAYS: ["2026-11-29", "2026-11-30"], // 이 날(한국시간)은 모든 주문 무료배송 — 끝나면 자동으로 원래 배송비
   SHIP_DAY: { "2026-12-03": "12/7(월)", "2026-12-04": "12/7(월)" }, // 이 날(한국시간) 주문서는 출고일 안내 — 끝나면 자동으로 원래 안내
   LEAD_DAY: { "2026-12-06": "1~2주", "2026-12-09": "1~2주", "2026-12-10": "1~2주", "2026-12-16": "1~2주", "2026-12-17": "1~2주" },   // 이 날(한국시간) 주문서는 "출고까지 약 OO" 안내 — 끝나면 자동으로 원래 안내
+  COUPONS: [],                    // 할인쿠폰 { hash: 번호의 SHA-256(대문자·공백제거), amount: 3000, from: "2026-12-26", until: "2026-12-26" } — 비우면 쿠폰칸 숨김
   CARD_VAT_RATE: 0.10,            // 카드결제 부가세 (상품금액 기준)
   RETURN_PAGE: "pay",             // 카드 결제 후 돌아올 파일명
   CAT: "lalila",                  // 주문 데이터 cat (라릴라 재고·집계와 같이 묶임)
@@ -647,16 +656,48 @@ function calc(){
     : free ? `🎉 ${won(CONFIG.FREE_SHIP_MIN)} 넘어서 배송비는 저희가 낼게요!`
     : SHIP==="addl" ? (DATA.orderedToday ? "오늘 먼저 결제하신 주문이 있어서 같이 묶어 보내드려요." : "오늘 이미 결제한 주문이 있을 때만 골라주세요.")
     : `상품 금액이 ${won(CONFIG.FREE_SHIP_MIN)} 이상이면 배송비가 없어요.`;
-  const ship = shipFee(goods), vat = vatOf(goods);
+  const off = cpOff(goods), ship = shipFee(goods), vat = vatOf(goods - off);
+  $("cpRow").hidden = !off; $("sCp").textContent = "-" + won(off);
+  if(COUPON) off ? cpMsg(`🎉 ${won(off)} 할인됐어요!`, "ok") : cpMsg(`상품 금액이 ${won(COUPON.amount)}보다 커야 쓸 수 있어요.`, "err");
   $("sGoods").textContent = won(goods); $("sShip").textContent = won(ship);
   $("vatRow").hidden = !vat; $("sVat").textContent = won(vat);
   $("sTotLbl").textContent = PAY==="카드" ? "결제하실 금액" : "입금하실 금액";
-  $("sTot").textContent = won(goods + ship + vat);
+  $("sTot").textContent = won(goods - off + ship + vat);
   const btn = $("submit");
   btn.disabled = !nSel || !$("agree").checked;
   btn.textContent = !nSel ? "결제할 상품을 골라주세요" : !$("agree").checked ? "위 동의에 체크해주세요"
-    : PAY==="카드" ? `💳 ${won(goods+ship+vat)} 카드결제 하러 가기` : `${won(goods+ship)} 입금 주문 넣기`;
+    : PAY==="카드" ? `💳 ${won(goods-off+ship+vat)} 카드결제 하러 가기` : `${won(goods-off+ship)} 입금 주문 넣기`;
 }
+
+/* ---------- 할인쿠폰 (CONFIG.COUPONS) ----------
+   번호는 소스에 안 보이게 SHA-256 으로만 저장. 무료배송은 할인 전 금액, 부가세는 할인 후 금액 기준 */
+const CP_USED = "lumie_cp_used", CP_PEND = "lumie_cp_pending";
+let COUPON = null;
+const cpGet = (k, d) => { try{ return JSON.parse(localStorage.getItem(k)) || d; }catch(e){ return d; } };
+const cpSet = (k, v) => { try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} };
+function cpLive(c){ const d = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10); return d >= c.from && d <= c.until; }
+function cpOff(goods){ return COUPON && cpLive(COUPON) && goods > COUPON.amount ? COUPON.amount : 0; }
+function cpMsg(t, cls){ $("cpMsg").className = "hint" + (cls ? " " + cls : ""); $("cpMsg").textContent = t; }
+function cpReset(){ COUPON = null; $("cpCode").value = ""; $("cpCode").readOnly = false; $("cpBtn").textContent = "적용"; cpMsg("쿠폰번호가 있으면 넣고 '적용'을 눌러주세요. (주문 1건에 1장)"); }
+function cpMarkUsed(h){ const u = cpGet(CP_USED, []); if(!u.includes(h)) cpSet(CP_USED, u.concat(h)); }
+function cpOrdered(oid, off){   // 계좌이체는 바로 사용 처리, 카드는 결제가 끝나야 사용 처리
+  if(off){ PAY === "카드" ? cpSet(CP_PEND, Object.assign(cpGet(CP_PEND, {}), { [oid]: COUPON.hash })) : cpMarkUsed(COUPON.hash); }
+  cpReset();
+}
+$("cpBtn").onclick = async () => {
+  if(COUPON){ cpReset(); calc(); return; }
+  const v = $("cpCode").value.replace(/\s/g, "").toUpperCase();
+  if(!v){ cpMsg("쿠폰번호를 넣어주세요.", "err"); $("cpCode").focus(); return; }
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
+  const h = [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,"0")).join("");
+  const c = CONFIG.COUPONS.find(x => x.hash === h);
+  if(!c || !cpLive(c)){ cpMsg(c ? "사용 기간이 아닌 쿠폰이에요." : "쿠폰번호를 다시 확인해주세요.", "err"); return; }
+  if(cpGet(CP_USED, []).includes(h)){ cpMsg("이미 사용한 쿠폰이에요.", "err"); return; }
+  COUPON = c; $("cpCode").readOnly = true; $("cpBtn").textContent = "취소"; calc();
+};
+$("cpCode").addEventListener("keydown", e => { if(e.key === "Enter" && !e.isComposing && !COUPON){ e.preventDefault(); $("cpBtn").click(); } });
+$("cpBox").hidden = !CONFIG.COUPONS.some(cpLive);
+(function cpPaid(){ const m = location.search.match(/[?&]paid=([^&]+)/); if(!m) return; const h = cpGet(CP_PEND, {})[decodeURIComponent(m[1])]; if(h) cpMarkUsed(h); })();
 
 /* ---------- 배송지 ---------- */
 function loadSaved(){
@@ -722,9 +763,9 @@ $("submit").onclick = async () => {
   if(SHIP==="addl" && !DATA.orderedToday && !isFree(goodsOf(sel) + goodsOf(MAN)) &&
      !confirm("'오늘 합배송(배송비 0원)'을 고르셨어요.\n오늘 먼저 결제한 주문이 있을 때만 해당돼요.\n\n이대로 진행할까요?")) return;
 
-  const goods = goodsOf(sel) + goodsOf(MAN), ship = shipFee(goods), vat = vatOf(goods), total = goods + ship + vat;
+  const goods = goodsOf(sel) + goodsOf(MAN), off = cpOff(goods), ship = shipFee(goods), vat = vatOf(goods - off), total = goods - off + ship + vat;
   if(PAY==="카드" && total < 1000){ alert("카드결제는 1,000원 이상부터 가능해요."); return; }
-  if(!confirm(`상품 ${sel.length + MAN.length}개 · ${won(total)} (${PAY})\n\n수령인 ${$("cName").value}${cus ? " · 통관부호 " + cus : ""}\n${$("cAddr").value} ${$("cAddr2").value}${CUSTOMS ? "\n✈️ 해외배송이라 약 2주 걸려요." : ""}\n\n이 주소로 보내드릴까요?`)) return;
+  if(!confirm(`상품 ${sel.length + MAN.length}개 · ${won(total)} (${PAY})${off ? " · 쿠폰 -" + won(off) : ""}\n\n수령인 ${$("cName").value}${cus ? " · 통관부호 " + cus : ""}\n${$("cAddr").value} ${$("cAddr2").value}${CUSTOMS ? "\n✈️ 해외배송이라 약 2주 걸려요." : ""}\n\n이 주소로 보내드릴까요?`)) return;
 
   sending = true; dim(true, "주문 넣는 중…");
   curOid = makeOid();
@@ -744,15 +785,16 @@ $("submit").onclick = async () => {
       nick: DATA.nick, name: $("cName").value.trim(), phone: $("cPhone").value.trim(),
       zip: $("cZip").value.trim(), addr: ($("cAddr").value + " " + $("cAddr2").value).trim(),
       memo: $("cMemo").value.trim(),
-      req: ("[댓글주문]" + (cus ? "[통관 " + cus + "]" : "") + (MAN.some(m=>!m.free) ? "[직접추가 확인필요]" : "") +
+      req: ("[댓글주문]" + (cus ? "[통관 " + cus + "]" : "") + (off ? "[쿠폰 -" + won(off) + "]" : "") + (MAN.some(m=>!m.free) ? "[직접추가 확인필요]" : "") +
             (manF.length ? "[직접입력 확인필요: " + manF.map(m => codeLabel(m.code) + " " + won(m.price)).join(" / ") + "]" : "") +
             " " + $("cReq").value.trim()).trim(),
       items: [c.items, ...MAN.map(manText)].filter(Boolean).join(", ") + (addl ? " [추가주문]" : ""),
-      goods, ship, vat, total, agree: CONFIG.AGREE + (leadDay() ? ` · 출고 약 ${leadDay()} 안내 확인` : ""), pay: PAY, oid: curOid,
+      goods: goods - off, ship, vat, total, agree: CONFIG.AGREE + (leadDay() ? ` · 출고 약 ${leadDay()} 안내 확인` : ""), pay: PAY, oid: curOid,
       replace: c.replace || "", cat: CONFIG.CAT,
     };
     await fetch(CONFIG.SHEET_URL, { method:"POST", mode:"no-cors", headers:{ "Content-Type":"text/plain;charset=utf-8" }, body: JSON.stringify(order) });
     saveCustomer();
+    cpOrdered(curOid, off);
     MAN = []; saveMan();
     try{ localStorage.setItem("lumie_last_order", todayStr()); }catch(e){}
     doneScreen(total);
