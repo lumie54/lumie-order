@@ -322,7 +322,7 @@ const CONFIG = {
   SHEET_URL: "https://script.google.com/macros/s/AKfycbypIdAUuQc6P793mJFNderKR2ymg_kFJniK6cOR-M3M9ej1Nj34TeaeFNML5tRGpUFU/exec",
   SHIP: { normal: 4000, island: 7000, addl: 0 },
   FREE_SHIP_MIN: 150000,
-  COUPONS: [],                    // 할인쿠폰 { hash: 번호의 SHA-256(대문자·공백제거), amount: 3000, from: "2026-12-26", until: "2026-12-26" } — 비우면 쿠폰칸 숨김
+  COUPONS: [{ hash: "c127eb8f99a250b6ad226a1eb5102a8c3c1b17c926100cfe1ccb34bc5c01c300", amount: 3000, from: "2026-12-26", until: "2026-12-26" }],                    // 할인쿠폰 { hash: 번호의 SHA-256(대문자·공백제거), amount: 3000, from: "2026-12-26", until: "2026-12-26" } — 비우면 쿠폰칸 숨김
   CARD_VAT_RATE: 0.10,
   RETURN_PAGE: "pay2",
   CAT: "lalila",                  // pay.html 과 같음
@@ -586,7 +586,7 @@ function cpOrdered(oid, off){   // 계좌이체는 바로 사용 처리, 카드�
 }
 $("cpBtn").onclick = async () => {
   if(COUPON){ cpReset(); calc(); return; }
-  const v = $("cpCode").value.replace(/\s/g, "").toUpperCase();
+  const v = $("cpCode").value.normalize("NFC").replace(/\s/g, "").toUpperCase();
   if(!v){ cpMsg("쿠폰번호를 넣어주세요.", "err"); $("cpCode").focus(); return; }
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
   const h = [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,"0")).join("");
