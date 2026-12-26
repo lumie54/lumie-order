@@ -272,10 +272,10 @@ const API_WRITE = /^(cmtadd|cmtcancel|ylcmark|ylcprod)$/;
 // 조회(목록·유튜브)와 저장을 따로 줄 세움 → 주문 저장이 유튜브 조회 뒤에서 기다리지 않음
 let apiChain = Promise.resolve(), writeChain = Promise.resolve(), apiWrites = 0;
 // 요청 하나가 응답 없이 멈추면 뒤 요청이 전부 막혀 '계속 로딩'이 되므로, 20초 넘으면 끊고 다음으로 넘어감
-const API_TIMEOUT_MS = 20000, API_WRITE_TIMEOUT_MS = 45000;
+const API_TIMEOUT_MS = 20000, API_WRITE_TIMEOUT_MS = 90000;
 async function apiRaw(mode, params){
   const qs = new URLSearchParams(Object.assign({ mode, pin: PIN, t: Date.now() }, params||{}));
-  // 저장(cmtadd 등)은 서버가 잠금 대기하느라 20초 넘게 걸리는 경우가 있어 45초까지 기다림
+  // 저장(cmtadd 등)은 서버가 잠금 대기하느라 20초 넘게 걸리는 경우가 있어 90초까지 기다림 (12/26 실측 28초)
   const limit = /^(ylcstart|ylcstop|cmtping)$/.test(mode) ? 120000 : API_WRITE.test(mode) ? API_WRITE_TIMEOUT_MS : API_TIMEOUT_MS;  // 방송 연결은 원래 오래 걸려서 2분까지 기다림
   const ac = new AbortController(), th = setTimeout(() => ac.abort(), limit), t0 = Date.now();
   let txt;
@@ -289,7 +289,7 @@ async function apiRaw(mode, params){
       : "서버 연결 실패(인터넷/서버 오류) — 아래 입력 내역 확인 후, 없으면 다시 눌러주세요" };
   }finally{ clearTimeout(th); }
   try{ return JSON.parse(txt); }
-  catch(e){ return { ok:false, msg: LOCK_RE.test(txt) ? "잠금 시간 초과" : "서버 응답 오류", _lock: LOCK_RE.test(txt) }; }
+  catch(e){ return { ok:false, msg: LOCK_RE.test(txt) ? "잠금 시간 초과" : "서버 응답 오류", _lock: LOCK_RE.test(txt), _bad: !LOCK_RE.test(txt) }; }
 }
 function api(mode, params){
   const write = API_WRITE.test(mode);
@@ -300,6 +300,7 @@ function api(mode, params){
     let j;
     for(let i = 0; i < 4; i++){
       j = await apiRaw(mode, params);
+      if(!write && i < 1 && j && !j.ok && (j._timeout || j._bad) && !/^ylc(start|stop)$/.test(mode)){ await new Promise(res => setTimeout(res, 1000)); continue; }  // 조회는 한 번 더
       if(j && j._timeout){ if(write) setTimeout(() => { try{ loadList(); }catch(e){} }, 300); break; }  // 저장은 됐을 수도 있어서 자동 재시도 안 함
       const lock = j && !j.ok && (j._lock || LOCK_RE.test(String(j.msg||"")));
       if(!lock) break;
@@ -313,6 +314,17 @@ function api(mode, params){
   if(write) p.finally(() => { apiWrites--; }).catch(() => {});
   return p;
 }
+// 목록이 새로 그려지는 순간 버튼을 누르면 클릭이 씹히던 문제 방지: 같으면 안 그리고, 누르는 중이면 뗀 뒤에 그림
+let ptrDown = false; const waitHtml = new Map();
+function setHtml(el, h){
+  if(ptrDown){ waitHtml.set(el, h); return; }
+  waitHtml.delete(el);
+  if(el._h === h) return;
+  const top = el.scrollTop; el._h = h; el.innerHTML = h; el.scrollTop = top;
+}
+addEventListener("pointerdown", () => { ptrDown = true; }, true);
+["pointerup","pointercancel","blur"].forEach(n => addEventListener(n, () => setTimeout(() => {
+  ptrDown = false; [...waitHtml].forEach(([el, h]) => setHtml(el, h)); }, 60), true));
 async function copy(txt){
   try{ await navigator.clipboard.writeText(txt); return true; }catch(e){ return false; }
 }
@@ -347,8 +359,13 @@ function init(){
 
 async function loadCatalog(){
   try{
-    const r = await fetch(CONFIG.SHEET_URL + "?mode=" + SRC + "&t=" + Date.now());
-    const data = await r.json();
+    let data;
+    for(let i = 0; ; i++){   // 구글 서버가 가끔 오류를 줘서 3번까지 다시 받음
+      const ac = new AbortController(), th = setTimeout(() => ac.abort(), 30000);
+      try{ data = await (await fetch(CONFIG.SHEET_URL + "?mode=" + SRC + "&t=" + Date.now(), { signal: ac.signal })).json(); break; }
+      catch(e){ if(i >= 2) throw e; await new Promise(res => setTimeout(res, 1500)); }
+      finally{ clearTimeout(th); }
+    }
     // 댓글상품 탭: {ok, rows:[{code,name,color,sizes[],price,stock(null=제한없음),soldout}]}
     // 라릴라 탭: [{code,name,color,price,stock,status,sizeg,back}]
     const rows = Array.isArray(data) ? data.map(x => ({ code:x.code, name:x.name, color:x.color, price:x.price,
@@ -465,6 +482,13 @@ function optText(col, size){ return [col, size && size.toUpperCase()!=="FREE" ? 
 let lastAddedId = "";
 // 저장은 뒤에서 처리 — 누르는 즉시 입력칸 비우고 다음 주문 입력 가능
 let PEND = [], pendSeq = 0;
+const USED = new Set();   // 이미 짝지은 주문 id
+// 시간 초과된 주문이 서버에 실제로 들어갔는지: 누른 시각 이후에 저장된 같은 주문만
+function findSaved(p){
+  return LIST.find(x => !USED.has(x.id) && x.status!=="취소" && x.nick===p.nick && String(x.code)===String(p.code) && x.name===p.name
+    && (x.color||"")===(p.color||"") && String(x.size)===String(p.size) && Number(x.qty)===Number(p.qty)
+    && new Date(String(x.time).replace(" ","T") + "+09:00").getTime() >= p._t - 60000);
+}
 const RECENT = new Map();  // 방금 저장된 주문 (목록 새로고침이 늦게 와도 안 사라지게)
 function addOrder(){
   const manual = $("manual").style.display !== "none";
@@ -508,6 +532,7 @@ async function savePend(tmp){
   if(j && j.ok && j.item){
     PEND = PEND.filter(x => x !== tmp);
     LIST = LIST.filter(x => x.id !== j.item.id); LIST.unshift(j.item);
+    USED.add(j.item.id);
     RECENT.set(j.item.id, { item: j.item, t: Date.now() });
     lastAddedId = j.item.id || "";
     if(tmp._yt) ytMarkDone(tmp._yt, lastAddedId);
@@ -520,6 +545,7 @@ async function savePend(tmp){
   tmp.msg = (j && j.msg) || "저장 실패";
   renderList();
   toast("⚠️ " + tmp.nick + "님 주문 " + tmp.status + " — 입력 내역 맨 위 [다시] 눌러주세요", 4000);
+  if(tmp.status === "확인필요") return false;   // 저장됐을 수도 있으니 댓글은 확정 상태로 두고 목록에서 확인
   if(tmp._yt){ const y = YT.find(v => v.r===tmp._yt); if(y){ y.st = ""; ytRender(); } ytApi("ylcmark", { r: tmp._yt, st:"" }); tmp._yt = 0; }
   return false;
 }
@@ -529,7 +555,9 @@ $("addBtn").onclick = addOrder;
 $("lastCopy").onclick = async () => { if(await copy(lastNotice)) toast("복사했어요"); };
 
 /* ---------- 목록 ---------- */
-async function loadList(){
+let listBusy = null;
+function loadList(){ return listBusy || (listBusy = loadListNow().finally(() => { listBusy = null; })); }
+async function loadListNow(){
   try{
     const j = await api("cmtlist", { hours: $("range").value });
     if(j.ok){
@@ -537,8 +565,9 @@ async function loadList(){
       const ids = new Set(LIST.map(x => x.id)), now = Date.now();
       RECENT.forEach((v, id) => { if(now - v.t > 90000) RECENT.delete(id); else if(!ids.has(id)) LIST.unshift(v.item); });
       // '확인필요'(시간 초과) 주문이 실제로 저장돼 있으면 정리
-      PEND = PEND.filter(p => !(p.status === "확인필요" && LIST.some(x => x.nick===p.nick && String(x.code)===String(p.code) && x.name===p.name
-               && (x.color||"")===(p.color||"") && x.size===p.size && Number(x.qty)===Number(p.qty))));
+      PEND = PEND.filter(p => { if(p.status !== "확인필요") return true;
+        const hit = findSaved(p); if(!hit) return true;
+        USED.add(hit.id); if(p._yt) ytMarkDone(p._yt, hit.id); return false; });
       renderList(); renderColors();
     }
   }catch(e){}
@@ -556,7 +585,7 @@ function renderList(){
       <td><span class="st ${x.status}" title="${esc(x.msg||"")}">${x.status==="저장중" ? "저장 중…" : esc(x.status)}</span></td>
       <td style="white-space:nowrap">${x.status==="저장중" ? "" : `<button class="mini" data-retry="${x.id}">다시</button><button class="mini" data-drop="${x.id}">지우기</button>`}</td></tr>`).join("");
   const rows = LIST.filter(x => !f || norm(x.nick).includes(f) || norm(x.code+x.name).includes(f));
-  $("rows").innerHTML = pend + rows.map(x => {
+  setHtml($("rows"), pend + rows.map(x => {
     const cancelled = x.status === "취소";
     const act = cancelled ? `<button class="mini" data-undo="${x.id}">되살리기</button>`
       : (x.status==="미결제"||x.status==="카드결제대기") ? `<button class="mini" data-cancel="${x.id}">취소</button>` : "";
@@ -566,7 +595,7 @@ function renderList(){
       <td class="num">${x.qty}</td><td class="num">${won(x.price*x.qty)}</td>
       <td><span class="st ${esc(x.status)}">${esc(x.status)}</span></td>
       <td style="white-space:nowrap">${act}</td></tr>`;
-  }).join("") || (pend ? "" : `<tr><td colspan="8" style="color:var(--sub);text-align:center;padding:24px">입력된 주문이 없어요</td></tr>`);
+  }).join("") || (pend ? "" : `<tr><td colspan="8" style="color:var(--sub);text-align:center;padding:24px">입력된 주문이 없어요</td></tr>`));
   const saving = PEND.filter(x => x.status==="저장중").length;
   const live = LIST.filter(x => x.status!=="취소");
   const cnt = s => live.filter(x => x.status===s).length;
@@ -657,6 +686,14 @@ const ytFam = w => { const x = norm(w); return YT_FAMILY.findIndex(f => f.some(v
 const YT_ORDER_RE = /저요|저여|저욤|저용|ㅈㅇ|주세|줘요|줘여|주문|할게|할께|살게|살께|구매|구입|찜/;
 const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// "노카라 아이보리 주문요" 처럼 번호 없이 상품명 일부만 쓴 댓글: 그 단어가 한 상품에만 있을 때 (사람이 확인 후 추가)
+function ytByPart(n){
+  const own = new Map();
+  CAT.forEach(p => new Set(String(p.name||"").split(/[\s\/()]+/).map(norm).filter(w => w.length >= 3 && !/^\d/.test(w)))
+    .forEach(w => own.set(w, own.has(w) ? null : p)));
+  const got = new Set(); own.forEach((p, w) => { if(p && n.includes(w)) got.add(p); });
+  return got.size === 1 ? [...got][0] : null;
+}
 // 댓글 한 줄 → {p, color, size, qty, price, complete, why[], flags[]}
 function ytParse(text){
   const raw = String(text||"");
@@ -699,9 +736,10 @@ function ytParse(text){
     out.why.push("같은 번호 " + prods.length + "개"); out.cands = prods; return out;
   } else {
     // 코드가 없으면 상품명으로 (부분 결과만)
-    const n = norm(raw);
+    const n = norm(raw); let part1 = null;
     const byName = CAT.filter(p => p.name && norm(p.name).length >= 3 && n.includes(norm(p.name)));
     if(byName.length === 1){ out.p = byName[0]; out.why.push("상품명으로 찾음"); }
+    else if(!weak && out.order && (part1 = ytByPart(n))){ out.p = part1; out.why.push("상품 확인"); }
     else if(weak){ out.p = hits[0].p; out.why.push("번호 확인"); }
     else { out.why.push("상품 못 찾음"); return out; }
   }
@@ -862,7 +900,7 @@ function ytRender(){
   }).join("");
   YT.forEach(x => x.isNew = false);
   const feed = $("ytFeed"), keep = feed.scrollTop;
-  if(YT.length) feed.innerHTML = html || `<div class="hint" style="padding:18px">주문 후보 댓글이 아직 없어요 (전체 댓글 ${YT.length}개)</div>`;
+  if(YT.length) setHtml(feed, html || `<div class="hint" style="padding:18px">주문 후보 댓글이 아직 없어요 (전체 댓글 ${YT.length}개)</div>`);
   feed.scrollTop = keep;
   $("ytStats").innerHTML = YT.length ? `댓글 <b>${YT.length}</b> · 후보 <b>${cand}</b> · 확정 <b>${done}</b>` : "";
 }
@@ -919,7 +957,7 @@ async function ytAutoChange(x){
   if(/\?|되나요|될까요|가능한가|가능할까|있나요/.test(raw)) return "질문?";
   const isCancel = /취소/.test(raw) && !/변경|바꿔|바꾸|바꿀|교환/.test(raw);
   const c = ytParse(raw.replace(/[가-힣A-Za-z0-9()]+\s*(에서|말고|대신)/g, " "));
-  if(!c.p) return "상품 못 찾음";
+  if(!c.p || c.why.includes("상품 확인")) return "상품 못 찾음";
   const mine = LIST.filter(o => o.status === "미결제" && norm(o.nick) === norm(x.nick) && String(o.code) === String(c.p.code));
   if(mine.length !== 1){
     const paid = LIST.some(o => o.status !== "취소" && o.status !== "미결제" && norm(o.nick) === norm(x.nick) && String(o.code) === String(c.p.code));
@@ -998,14 +1036,20 @@ async function ytConfirm(r){
   const x = YT.find(v => v.r===r); if(!x || busy) return;
   const c = x.c || ytParse(x.text);
   if(!c.complete && !c.maybe){ ytFillAndWait(r); return; }
-  const claim = await ytApi("ylcmark", { r, st:"확정" });
-  if(!claim.ok){ toast(claim.msg || "처리 실패"); if(claim.dup){ x.st = "확정"; ytRender(); } return; }
-  x.st = "확정"; ytRender();
-  ytFill(x);
-  ytPendingRow = 0;
-  const res = await addOrder();
-  if(!res){ x.st = ""; ytRender(); ytApi("ylcmark", { r, st:"" }); return; }
-  ytApi("ylcmark", { r, st:"확정", oid: res.id });
+  if(x.st === "확정" || x._saving) return;
+  x._saving = true; x.st = "확정"; ytRender();
+  const params = { nick: x.nick, code: c.p.code, name: c.p.name, color: c.color || "", size: c.size, qty: c.qty || 1, price: c.price, memo: "" };
+  const now = new Date(), hh = String(now.getHours()).padStart(2,"0"), mm = String(now.getMinutes()).padStart(2,"0");
+  const tmp = Object.assign({}, params, { id: "tmp" + (++pendSeq), time: "0000-00-00 " + hh + ":" + mm, status: "저장중", _t: Date.now(), _params: params, _yt: r });
+  PEND.unshift(tmp); renderList();
+  lastNotice = CONFIG.NOTICE.replace("{nick}", params.nick).replace("{code}", label(params.code)).replace("{name}", params.name)
+                 .replace("{opt}", optText(params.color, params.size) + (params.qty>1 ? " " + params.qty + "개" : "")).replace(/\s+/g," ").trim();
+  copy(lastNotice).then(ok => { $("lastTxt").textContent = (ok ? "복사됨: " : "") + lastNotice; $("last").classList.add("show"); });
+  try{
+    const claim = await ytApi("ylcmark", { r, st:"확정" });
+    if(claim && claim.dup){ PEND = PEND.filter(v => v !== tmp); renderList(); toast(claim.msg || "이미 확정된 댓글이에요"); return; }
+    await savePend(tmp);   // 표시가 실패해도 주문은 저장
+  } finally { x._saving = false; }
 }
 function ytFillAndWait(r){
   const x = YT.find(v => v.r===r); if(!x) return;
