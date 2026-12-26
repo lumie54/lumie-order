@@ -258,7 +258,10 @@ const CONFIG = {
 const $ = id => document.getElementById(id);
 const won = n => Number(n||0).toLocaleString("ko-KR") + "원";
 const esc = s => String(s??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const norm = s => String(s||"").replace(/\s+/g,"").toLowerCase();
+// 유튜브 닉네임에 붙어 오는 '눈에 안 보이는 글자'(U+200B 등) 제거 — 같은 손님이 두 사람으로 갈라지던 원인 (12/26)
+const INVIS = /[\u0000-\u001f\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]/g;
+const cleanNick = s => String(s??"").normalize("NFC").replace(INVIS, "").replace(/\s+/g, " ").trim().replace(/^@+/, "");
+const norm = s => String(s||"").normalize("NFC").replace(INVIS,"").replace(/\s+/g,"").toLowerCase();
 let PIN = localStorage.getItem("lumie_cmt_pin") || "";
 let SRC = localStorage.getItem("lumie_cmt_src") || CONFIG.SOURCES[0].mode;
 const label = code => /^\d+$/.test(String(code||"")) ? code + "번" : String(code||"");
@@ -395,7 +398,7 @@ $("reloadCat").onclick = loadCatalog;
 async function loadNicks(){
   try{
     const j = await api("cmtnicks");
-    if(j.ok) $("nickList").innerHTML = j.nicks.map(n => `<option value="${esc(n)}">`).join("");
+    if(j.ok) $("nickList").innerHTML = [...new Set(j.nicks.map(n => cleanNick(n) || n))].map(n => `<option value="${esc(n)}">`).join("");
   }catch(e){}
 }
 
@@ -492,7 +495,7 @@ function findSaved(p){
 const RECENT = new Map();  // 방금 저장된 주문 (목록 새로고침이 늦게 와도 안 사라지게)
 function addOrder(){
   const manual = $("manual").style.display !== "none";
-  const nick = $("nick").value.trim();
+  const nick = cleanNick($("nick").value);
   const code = manual ? "" : (cur ? cur.code : "");
   const name = manual ? $("mName").value.trim() : (cur ? cur.name : "");
   const col = manual ? $("colorTxt").value.trim() : color;
@@ -845,7 +848,7 @@ async function ytPoll(){
     if(j.ok){
       ytSetState(j.state);
       const fresh = [];
-      (j.rows||[]).forEach(x => { if(!YT.some(y => y.r===x.r)){ x.isNew = !ytFirst; YT.push(x); fresh.push(x); } });
+      (j.rows||[]).forEach(x => { x.nick = cleanNick(x.nick) || x.nick; if(!YT.some(y => y.r===x.r)){ x.isNew = !ytFirst; YT.push(x); fresh.push(x); } });
       Object.keys(j.marks||{}).forEach(r => { const y = YT.find(v => v.r===Number(r)); if(y) y.st = j.marks[r]; });
       if(j.last) ytSince = Math.max(ytSince, j.last);
       if(YT.length > 1500) YT = YT.slice(-1500);

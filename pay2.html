@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#B08D57">
 <title>르미에 라이브 주문서</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500;1,600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
   --bg:#F5EFE6; --card:#FFFFFF; --soft:#FBF7F0;
@@ -345,12 +345,21 @@ let CUSTOMS = false, SHIP = "normal", PAY = "계좌이체", sending = false, cur
 let SENT = [], CART = [], CAT = null, CAT_AT = 0, CUR = null, PC = "", PS = "", PQ = 1, FQ = 1;
 const CAT_TTL = 20000;
 
-function dim(on, t){ $("dimT").textContent = t || "불러오는 중입니다…"; $("dim").classList.toggle("show", on); }
+function dim(on, t){ $("dimT").textContent = t || "불러오는 중입니다…"; $("dim").classList.toggle("show", on);
+  clearTimeout(dim.h); if(on) dim.h = setTimeout(() => { $("dimT").textContent = "주문이 몰려서 조금 늦어요. 창 닫지 말고 잠시만 기다려주세요…"; }, 8000); }
 function toast(m){ const t=$("toast"); t.textContent=m; t.style.display="block"; clearTimeout(toast.h); toast.h=setTimeout(()=>t.style.display="none",1800); }
 async function api(mode, params){
   const qs = new URLSearchParams(Object.assign({ mode, t: Date.now() }, params||{}));
-  const r = await fetch(CONFIG.SHEET_URL + "?" + qs.toString());
-  return r.json();
+  const once = () => fetch(CONFIG.SHEET_URL + "?" + qs.toString()).then(r => r.json());
+  if(!/^(cmtsearch|cmtitems|cmtcat|cmtaddr|ylccfg|payreturn|paystate)$/.test(mode)) return once();
+  // 조회는 늦거나 실패하면 새로 한 번 더 보내서 먼저 온 답을 씀 (구글 서버가 가끔 20~90초 멈춤)
+  return new Promise((res, rej) => {
+    let sent = 0, open = 0, over = false; const tm = [];
+    const end = (f, v) => { if(over) return; over = true; tm.forEach(clearTimeout); f(v); };
+    const go = () => { if(over || sent >= 3) return; sent++; open++;
+      once().then(j => end(res, j), e => { open--; if(over) return; if(sent < 3) tm.push(setTimeout(go, 700)); else if(!open) end(rej, e); }); };
+    go(); tm.push(setTimeout(go, 6000), setTimeout(go, 14000), setTimeout(() => end(rej, new Error("timeout")), 40000));
+  });
 }
 function show(id){ ["sOrder","sDone"].forEach(s => $(s).hidden = s!==id); window.scrollTo(0,0); }
 document.addEventListener("click", async e => {
