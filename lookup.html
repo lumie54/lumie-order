@@ -114,6 +114,17 @@ const CONFIG = {
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString("ko-KR") + "원";
 
+// 주문할 때 폰 자동완성으로 연락처가 "+82 10-…" 으로 저장된 주문도 찾도록 010… / 8210… 두 가지로 조회
+function phoneForms(v){
+  const d = v.replace(/[^0-9]/g, "");
+  const local = d.replace(/^82(?=0?1\d{8,9}$)0?/, "0");
+  return /^01\d{8,9}$/.test(local) ? [local, "82" + local.slice(1)] : [v];
+}
+async function askOrders(nick, phone){
+  const res = await fetch(CONFIG.SHEET_URL + "?mode=orders&nick=" + encodeURIComponent(nick) + "&phone=" + encodeURIComponent(phone));
+  const list = await res.json();
+  return Array.isArray(list) ? list : [];
+}
 async function lookup(){
   const nick = $("qNick").value.trim();
   const phone = $("qPhone").value.trim();
@@ -123,9 +134,8 @@ async function lookup(){
   $("btnGo").disabled = true;
   $("loading").classList.add("show");
   try{
-    const res = await fetch(CONFIG.SHEET_URL + "?mode=orders&nick=" + encodeURIComponent(nick) + "&phone=" + encodeURIComponent(phone));
-    const list = await res.json();
-    render(list);
+    const lists = await Promise.all(phoneForms(phone).map(p => askOrders(nick, p)));
+    render([].concat(...lists));
   }catch(e){
     alert("조회에 실패했습니다. 잠시 후 다시 시도해주세요.");
   }
