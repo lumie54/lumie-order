@@ -72,6 +72,23 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
 #lock .in{text-align:center;margin-bottom:10px}
 #pinMsg{font-size:13px;color:var(--danger);min-height:18px;margin-top:8px}
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 18px;border-radius:12px;font-size:15px;display:none;z-index:60;max-width:90vw;text-align:center}
+.phRow{display:flex;gap:10px;align-items:stretch}
+.phBtn{flex:1;min-height:74px;border:2px dashed var(--accent);background:#FFF8EC;border-radius:14px;font-size:18px;font-weight:800;color:var(--accent-d)}
+.phBtn.sub{flex:none;width:84px;border:1.5px solid var(--line);background:#fff;font-size:14px;color:var(--sub)}
+.phPrev{display:none;position:relative;flex:none}
+.phPrev.show{display:block}
+.phPrev img{width:74px;height:74px;object-fit:cover;border-radius:12px;display:block}
+.phPrev button{position:absolute;right:-7px;top:-7px;width:26px;height:26px;border-radius:50%;border:0;background:var(--ink);color:#fff;font-size:13px;line-height:1}
+.phUp{margin-top:10px}
+.phUp div{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;padding:8px 12px;border-radius:10px;background:#fff4dd;color:#7a5a12;margin-top:6px}
+.phUp div.ok{background:#eef4ea;color:#2f5a2f}
+.phUp div.bad{background:#fbe9e6;color:var(--danger)}
+.phUp button{margin-left:auto;border:0;background:var(--danger);color:#fff;border-radius:8px;padding:6px 12px;font-weight:700}
+.row1{display:flex;align-items:center;border-top:1px solid var(--line)}
+.row1:first-child{border-top:0}
+.row1 .item{border-top:0;min-width:0}
+.th{width:46px;height:46px;object-fit:cover;border-radius:9px;flex:none;background:var(--soft)}
+.cam{flex:none;width:46px;height:46px;border:1.5px solid var(--line);background:#fff;border-radius:10px;font-size:19px}
 .net{display:none;background:#fbe9e6;color:var(--danger);font-size:13px;font-weight:700;text-align:center;padding:6px}
 .net.show{display:block}
 </style>
@@ -100,6 +117,18 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
   <div class="side">
   <section class="panel" id="form">
     <div class="editbar" id="editbar"></div>
+
+    <div class="f" id="phBox" hidden>
+      <div class="lab">사진 <span class="r">없어도 등록돼요</span></div>
+      <div class="phRow">
+        <div class="phPrev" id="phPrev"><img id="phImg" alt="고른 사진"><button id="phX" aria-label="사진 빼기">✕</button></div>
+        <button class="phBtn" id="phCam">📷 사진 찍기</button>
+        <button class="phBtn sub" id="phAlb">앨범에서</button>
+      </div>
+      <input type="file" id="phF1" accept="image/*" capture="environment" hidden>
+      <input type="file" id="phF2" accept="image/*" hidden>
+      <input type="file" id="phF3" accept="image/*" capture="environment" hidden>
+    </div>
 
     <div class="f">
       <div class="lab">번호 <span class="r"><button class="mini" id="kbBtn">영문 입력</button></span></div>
@@ -140,6 +169,7 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
     <button class="go" id="go">등록</button>
     <button class="cancelEdit" id="cancelEdit">수정 그만두기</button>
     <div class="done" id="done"></div>
+    <div class="phUp" id="phUp"></div>
   </section>
   </div>
 
@@ -153,6 +183,7 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
 
 <div id="toast"></div>
 
+<script src="photo.js?v=1"></script>
 <script>
 /* ================= 설정 ================= */
 const CONFIG = {
@@ -246,8 +277,8 @@ let started = false;
 function init(){
   if(started) return; started = true;
   renderPrices(); renderColors(); renderSizes();
-  loadCatalog(true);
-  setInterval(() => { if(!document.hidden) loadCatalog(false); }, CONFIG.REFRESH_MS);
+  initPhoto(); loadCatalog(true);
+  setInterval(() => { if(!document.hidden){ loadCatalog(false); PH.load().then(c => c && renderList()); } }, CONFIG.REFRESH_MS);
   keepAwake(); document.addEventListener("visibilitychange", () => { if(!document.hidden){ keepAwake(); loadCatalog(false); } });
 }
 async function keepAwake(){ try{ if("wakeLock" in navigator) await navigator.wakeLock.request("screen"); }catch(e){} }
@@ -292,18 +323,56 @@ function renderList(){
   $("list").innerHTML = rows.slice(0, 200).map(p => {
     const op = [p.colors.join(", ") || "색상 없음", p.sizes.length ? p.sizes.join(", ") : ""].filter(Boolean).join(" · ");
     const isNew = recentNew.includes(norm(p.code));
-    return `<button class="item${isNew ? " new" : ""}" data-code="${esc(p.code)}" data-name="${esc(p.name)}">
-      <span class="no">${esc(label(p.code))}</span>
+    const ph = PH.on ? PH.html(PH.get(p.code, p.name, p.price), "th", 200) : "";
+    return `<div class="row1"><button class="item${isNew ? " new" : ""}" data-code="${esc(p.code)}" data-name="${esc(p.name)}">
+      ${ph}<span class="no">${esc(label(p.code))}</span>
       <span class="bd"><span class="nm">${esc(p.name || "(상품명 없음)")}</span><span class="op">${esc(op)}</span></span>
-      <span class="pr">${won(p.price)}</span></button>`;
+      <span class="pr">${won(p.price)}</span></button>${PH.on ? `<button class="cam" data-code="${esc(p.code)}" data-name="${esc(p.name)}" aria-label="${esc(label(p.code))} 사진 찍기">📷</button>` : ""}</div>`;
   }).join("");
 }
 $("q").addEventListener("input", renderList);
 $("list").addEventListener("click", e => {
+  const cam = e.target.closest(".cam");
+  if(cam){ camFor = CAT.find(x => x.code === cam.dataset.code && x.name === cam.dataset.name) || null; if(camFor){ $("phF3").value = ""; $("phF3").click(); } return; }
   const b = e.target.closest(".item"); if(!b) return;
   const p = CAT.find(x => x.code === b.dataset.code && x.name === b.dataset.name);
   if(p) startEdit(p);
 });
+
+/* ---------- 사진 ----------
+   상품 등록이 먼저, 사진은 뒤에서 따로 올림 → 사진이 늦거나 실패해도 상품은 팔 수 있음 */
+const PH = window.LumiePhoto || { on:false, load: async () => false, get: () => null, html: () => "" };   // photo.js 를 못 불러와도 등록은 되게
+let photo = "", camFor = null, upSeq = 0, upChain = Promise.resolve(); const ups = [];
+function initPhoto(){ if(!PH.on) return; $("phBox").hidden = false; PH.load(true).then(c => c && renderList()); }
+function setPhoto(d){ photo = d || ""; $("phPrev").classList.toggle("show", !!photo); if(photo) $("phImg").src = photo; else $("phImg").removeAttribute("src"); $("phCam").textContent = photo ? "📷 다시 찍기" : "📷 사진 찍기"; }
+async function readPhoto(inp){ const f = inp.files && inp.files[0]; if(!f) return ""; try{ return await PH.shrink(f); }catch(e){ toast(e.message, 3000); return ""; } }
+$("phCam").onclick = () => { $("phF1").value = ""; $("phF1").click(); };
+$("phAlb").onclick = () => { $("phF2").value = ""; $("phF2").click(); };
+["phF1","phF2"].forEach(id => $(id).onchange = async () => { const d = await readPhoto($(id)); if(d) setPhoto(d); });
+$("phX").onclick = () => setPhoto("");
+$("phF3").onchange = async () => { const p = camFor, d = await readPhoto($("phF3")); camFor = null; if(p && d) queuePhoto(p.code, p.name, p.price, { d }); };
+function queuePhoto(code, name, price, what){            // what: {d:사진} | {id:기존 사진 다시 연결} | {del:1}
+  const u = { k: ++upSeq, code, name: name || "상품", price, what, st: "wait" };
+  for(let i = ups.length-1; i >= 0; i--) if(norm(ups[i].code) === norm(code) && ups[i].st !== "up") { ups[i].st = "skip"; ups.splice(i,1); }
+  ups.push(u); drawUps(); runUp(u);
+}
+function runUp(u){
+  upChain = upChain.then(async () => {
+    if(u.st === "skip") return;
+    u.st = "up"; drawUps();
+    const body = { pin: PIN, code: u.code, name: u.name, price: u.price };
+    if(u.what.del) body.del = 1; else if(u.what.id) body.id = u.what.id; else body.img = u.what.d.split(",")[1];
+    let j = {};
+    for(let i = 0; i < 3; i++){ j = await PH.send(body); if(j.ok || j.auth) break; await new Promise(r => setTimeout(r, 1500*(i+1))); }
+    u.st = j.ok ? "ok" : "bad"; u.msg = j.msg || ""; drawUps(); renderList();
+    if(j.ok) setTimeout(() => { const i = ups.indexOf(u); if(i > -1) ups.splice(i,1); drawUps(); }, 5000);
+  }).catch(() => { u.st = "bad"; drawUps(); });
+}
+function drawUps(){
+  $("phUp").innerHTML = ups.filter(u => u.what.d || u.st === "bad").map(u => `<div class="${u.st}">${esc(label(u.code))} 사진 ${u.st === "ok" ? "올라갔어요 ✓" : u.st === "bad" ? "저장 실패 (상품은 등록됨)" : "올리는 중…"}${u.st === "bad" ? `<button data-up="${u.k}">다시</button>` : ""}</div>`).join("");
+}
+$("phUp").addEventListener("click", e => { const b = e.target.closest("[data-up]"); if(!b) return; const u = ups.find(x => x.k === +b.dataset.up); if(u){ u.st = "wait"; drawUps(); runUp(u); } });
+window.addEventListener("beforeunload", e => { if(ups.some(u => u.what.d && u.st !== "ok")){ e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------- 번호 ---------- */
 function setCode(v){ $("code").value = v; codeCheck(); }
@@ -390,7 +459,7 @@ $("sizeIn").addEventListener("keydown", e => { if(e.key === "Enter" && !e.isComp
 
 /* ---------- 수정 ---------- */
 function startEdit(p){
-  editing = p;
+  editing = p; setPhoto("");
   $("form").classList.add("editing");
   $("editbar").textContent = "✏️ " + label(p.code) + " 수정 중 — 바꿀 것만 고치고 [수정 저장]";
   setCode(p.code);
@@ -406,7 +475,7 @@ function startEdit(p){
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function endEdit(){
-  editing = null;
+  editing = null; setPhoto("");
   $("form").classList.remove("editing");
   $("go").textContent = "등록"; $("go").classList.remove("edit");
   sizeVal = ls.get("lumie_prod_size", ""); renderSizes();
@@ -433,6 +502,7 @@ async function submit(){
   const overwrite = !!exist;
   if(overwrite && !name && exist.name) name = exist.name;   // 상품명 비우고 덮어쓰면 기존 상품명 유지
 
+  const shot = photo, oldPh = exist && PH.get(exist.code, exist.name, exist.price), staleNo = PH.on && !!PH.all()[PH.codeKey(code)];
   busy = true; $("go").disabled = true; $("go").textContent = "저장 중…";
   const j = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: overwrite ? 1 : 0 });
   busy = false; $("go").disabled = false; $("go").textContent = editing ? "수정 저장" : "등록";
@@ -446,6 +516,12 @@ async function submit(){
     } else { if(!j.exists) toast(j.msg || "저장 실패", 3500); return; }
   }
 
+  if(PH.on){
+    if(shot) queuePhoto(code, name, price, { d: shot });
+    else if(isEdit && oldPh) queuePhoto(code, name, price, { id: oldPh.u });   // 이름·가격을 고쳐도 사진은 유지
+    else if(staleNo) queuePhoto(code, name, price, { del: 1 });               // 같은 번호의 옛날 사진이 붙지 않게
+    setPhoto("");
+  }
   recentPrices = [price].concat(recentPrices.filter(p => p !== price)).slice(0, 4); ls.set("lumie_prod_prices", recentPrices);
   recentNew = [norm(code)].concat(recentNew.filter(c => c !== norm(code))).slice(0, 5);
   const msg = `✅ <b>${esc(label(code))}</b> ${overwrite ? "수정됨" : "등록됨"} · ${won(price)}` +
