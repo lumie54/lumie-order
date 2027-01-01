@@ -117,6 +117,10 @@ footer{text-align:center;color:var(--sub);font-size:11.5px;margin-top:28px;lette
 .resbtn .rc{font-size:12px;color:var(--accent-dark);font-weight:700;}
 .resbtn .rn{font-weight:700;word-break:keep-all;}
 .resbtn .rp{font-weight:800;color:var(--accent-dark);white-space:nowrap;}
+.resbtn .rt{flex:1;min-width:0;}
+.ph{flex:none;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff;}
+.ph.sm{width:76px;height:76px;} .ph.ct{width:60px;height:60px;cursor:zoom-in;}
+.ph.lg{display:block;width:100%;max-height:340px;object-fit:contain;margin-bottom:12px;cursor:zoom-in;}
 .picker{margin-top:12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;}
 .chips{display:flex;flex-wrap:wrap;gap:6px;}
 .chips button{background:#fff;border:1.5px solid var(--line);border-radius:20px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;}
@@ -177,6 +181,7 @@ footer{text-align:center;color:var(--sub);font-size:11.5px;margin-top:28px;lette
 
       <div class="res" id="aRes"></div>
       <div class="picker" id="aPick" hidden>
+        <div id="pPhoto"></div>
         <div style="font-weight:800" id="pName"></div>
         <div style="color:var(--accent-dark);font-weight:800;margin-top:2px" id="pPrice"></div>
         <div id="pColorWrap"><label class="fld">색상</label><div class="chips" id="pColors"></div></div>
@@ -314,6 +319,7 @@ footer{text-align:center;color:var(--sub);font-size:11.5px;margin-top:28px;lette
 <div class="overlay" id="dim"><div class="box" id="dimT">불러오는 중입니다…</div></div>
 <div class="toast" id="toast"></div>
 
+<script src="photo.js?v=1"></script>
 <script>
 /* ================= 설정 =================
    매니저 없는 방송용 셀프 주문서. 상품은 '댓글상품' 탭(prod.html 로 방송 중 등록)에서 읽는다.
@@ -344,6 +350,8 @@ const lsSet = (k, v) => { try{ v == null ? localStorage.removeItem(k) : localSto
 let CUSTOMS = false, SHIP = "normal", PAY = "계좌이체", sending = false, curOid = "";
 let SENT = [], CART = [], CAT = null, CAT_AT = 0, CUR = null, PC = "", PS = "", PQ = 1, FQ = 1;
 const CAT_TTL = 20000;
+const PH = window.LumiePhoto || { on:false, load: async () => false, get: () => null, html: () => "", zoom(){} };   // 방송사진 — 못 불러와도 주문은 그대로
+const phOf = (m, cls, w) => m.free ? "" : PH.html(PH.get(m.code, m.name, m.price), cls, w);
 
 function dim(on, t){ $("dimT").textContent = t || "불러오는 중입니다…"; $("dim").classList.toggle("show", on);
   clearTimeout(dim.h); if(on) dim.h = setTimeout(() => { $("dimT").textContent = "주문이 몰려서 조금 늦어요. 창 닫지 말고 잠시만 기다려주세요…"; }, 8000); }
@@ -401,7 +409,7 @@ async function loadCat(fresh){
 function prodTitle(p){ return [codeLabel(p.code), p.name].filter(Boolean).join(" "); }
 function resBtn(p){
   const i = CAT.indexOf(p), dis = p.allOut || !p.price;
-  return `<button class="resbtn" data-p="${i}" ${dis?"disabled":""}><span><span class="rc">${esc(codeLabel(p.code))}</span><br><span class="rn">${esc(p.name || "상품")}</span></span>
+  return `<button class="resbtn" data-p="${i}" ${dis?"disabled":""}>${phOf(p, "ph sm", 240)}<span class="rt"><span class="rc">${esc(codeLabel(p.code))}</span><br><span class="rn">${esc(p.name || "상품")}</span></span>
     <span class="rp">${p.allOut ? "품절" : p.price ? won(p.price) : "가격 문의"}</span></button>`;
 }
 function renderLive(){
@@ -411,7 +419,16 @@ function renderLive(){
   $("live").querySelectorAll(".resbtn").forEach(b => b.classList.toggle("on", +b.dataset.p === sel));
   $("liveWrap").hidden = false;
 }
-async function liveTick(){ if(document.hidden || sending) return; try{ await loadCat(true); }catch(e){} }
+async function liveTick(){ if(document.hidden || sending) return; loadPhotos(); try{ await loadCat(true); }catch(e){} }
+/* 셀러가 prod.html 에서 올린 사진 — 20초마다 확인, 새 사진이 있을 때만 다시 그림 (고른 옵션은 그대로) */
+async function loadPhotos(){
+  if(!(await PH.load())) return;
+  renderLive();
+  $("aRes").querySelectorAll(".resbtn").forEach(b => { const p = CAT && CAT[+b.dataset.p]; if(p && !b.querySelector(".ph")) b.insertAdjacentHTML("afterbegin", phOf(p, "ph sm", 240)); });
+  if(CUR && !$("pPhoto").firstChild) $("pPhoto").innerHTML = phOf(CUR, "ph lg", 800);
+  renderCart();
+}
+["pPhoto","cart"].forEach(id => $(id).addEventListener("click", e => { const im = e.target.closest("img.ph"); if(im) PH.zoom(im); }));
 
 async function aSearch(){
   const q = nz($("aq").value);
@@ -439,6 +456,7 @@ function comboOut(c, z){ const m = CUR.combos.filter(x => (!c||x.c===c) && (!z||
 function pickProd(i){
   CUR = CAT[i]; PC = CUR.colors.length === 1 ? CUR.colors[0] : ""; PS = CUR.sizes.length === 1 ? CUR.sizes[0] : ""; PQ = 1;
   document.querySelectorAll(".resbtn").forEach(b => b.classList.toggle("on", +b.dataset.p === i));
+  $("pPhoto").innerHTML = phOf(CUR, "ph lg", 800);
   $("pName").textContent = prodTitle(CUR);
   $("pPrice").textContent = won(CUR.price);
   drawPick(); $("aPick").hidden = false;
@@ -520,7 +538,7 @@ function itemText(m){
   return [codeLabel(clean(m.code, 20)), clean(m.name)].filter(Boolean).join(" ") + o + "x" + m.qty;
 }
 function renderCart(){
-  $("cart").innerHTML = CART.length ? CART.map((m,i) => `<div class="man">
+  $("cart").innerHTML = CART.length ? CART.map((m,i) => `<div class="man">${phOf(m, "ph ct", 240)}
       <div class="ob">
         <div class="code">${esc(codeLabel(m.code))}</div>
         <div class="nm">${esc(m.name || (m.free ? "번호·가격 직접 입력" : "상품"))}${m.free ? `<span class="badge 직접입력">확인 필요</span>` : ""}</div>
@@ -779,6 +797,7 @@ SHIP = orderedToday() ? "addl" : "normal";
 loadSaved();
 renderCart();
 loadCat(true).catch(() => {});
+loadPhotos();
 setInterval(liveTick, CAT_TTL);
 document.addEventListener("visibilitychange", () => { if(!document.hidden) liveTick(); });
 
