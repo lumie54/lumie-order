@@ -159,6 +159,7 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
       <div class="chips" id="sizeChips"></div>
       <div class="cust" id="sizeCust"><input class="in" id="sizeIn" placeholder="예: 55,66,77 또는 225~250" autocomplete="off"><button id="sizeOk">적용</button></div>
       <div class="sel" id="sizeSel"></div>
+      <label id="eachBox" hidden style="display:flex;align-items:center;gap:8px;margin-top:10px;padding:12px;border:1.5px solid var(--line);border-radius:12px;font-weight:700;cursor:pointer"><input type="checkbox" id="each" style="width:20px;height:20px"> 낱장 — 색상·사이즈마다 1켤레만</label>
     </div>
 
     <div class="f">
@@ -183,7 +184,7 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.35);colo
 
 <div id="toast"></div>
 
-<script src="photo.js?v=1"></script>
+<script src="photo.js?v=2"></script>
 <script>
 /* ================= 설정 ================= */
 const CONFIG = {
@@ -290,6 +291,7 @@ async function loadCatalog(first){
     const data = await r.json();
     if(!data.ok){ if(first) toast(data.msg || "상품 목록을 읽지 못했어요"); return; }
     const map = {}, order = [];
+    STOCKED = (data.rows||[]).some(x => x.st0 != null);
     (data.rows||[]).forEach(x => {
       const code = String(x.code||"").trim(), name = String(x.name||"").trim();
       if(!code && !name) return;
@@ -297,20 +299,31 @@ async function loadCatalog(first){
       if(!map[key]){ map[key] = { code, name, sizes:[], colors:[], price:0 }; order.push(key); }
       const p = map[key];
       (x.sizes||[]).forEach(z => { if(!p.sizes.includes(z)) p.sizes.push(z); });
-      if(x.color) p.colors.push(String(x.color));
+      if(x.color && !p.colors.includes(String(x.color))) p.colors.push(String(x.color));
+      if(x.each) p.each = true;
+      if(x.st0 != null){ p.left = (p.left || 0) + Number(x.stock || 0); }
       if(!p.price) p.price = Number(x.price)||0;
     });
     CAT = order.map(k => map[k]);
     $("cnt").textContent = "등록 " + CAT.length + "개";
-    renderList();
+    renderList(); eachAuto();
     if(first && !$("code").value) setCode(nextCode());
   }catch(e){ if(first) toast("상품 목록을 불러오지 못했어요"); }
 }
 $("reload").onclick = () => { loadCatalog(false); toast("새로 불러왔어요"); };
 
 function findProd(code){ const c = norm(code); return CAT.find(p => norm(p.code) === c); }
+/* 재고 관리하는 방송(엘리자벳): 101번부터는 낱장 → 색상·사이즈마다 1켤레만 팔림 */
+let STOCKED = false;
+function eachAuto(){
+  $("eachBox").style.display = STOCKED ? "flex" : "none"; $("eachBox").hidden = !STOCKED;
+  const c = $("code").value.trim().replace(/번$/, "");
+  if(eachAuto.c === c) return; eachAuto.c = c;
+  const p = findProd(c);
+  $("each").checked = STOCKED && (p ? !!p.each : /^\d+$/.test(c) && Number(c) >= 101);
+}
 function nextCode(){
-  let mx = 0;
+  let mx = STOCKED ? 100 : 0;
   CAT.forEach(p => { if(/^\d+$/.test(p.code)) mx = Math.max(mx, Number(p.code)); });
   return mx ? String(mx + 1) : "1";
 }
@@ -321,7 +334,7 @@ function renderList(){
   $("listCnt").textContent = CAT.length + "개";
   if(!rows.length){ $("list").innerHTML = `<div class="empty">${CAT.length ? "찾는 상품이 없어요" : "아직 등록된 상품이 없어요"}</div>`; return; }
   $("list").innerHTML = rows.slice(0, 200).map(p => {
-    const op = [p.colors.join(", ") || "색상 없음", p.sizes.length ? p.sizes.join(", ") : ""].filter(Boolean).join(" · ");
+    const op = [p.colors.join(", ") || "색상 없음", p.sizes.length ? p.sizes.join(", ") : "", p.left == null ? "" : p.left > 0 ? "남음 " + p.left : "품절"].filter(Boolean).join(" · ");
     const isNew = recentNew.includes(norm(p.code));
     const ph = PH.on ? PH.html(PH.get(p.code, p.name, p.price), "th", 200) : "";
     return `<div class="row1"><button class="item${isNew ? " new" : ""}" data-code="${esc(p.code)}" data-name="${esc(p.name)}">
@@ -376,7 +389,7 @@ window.addEventListener("beforeunload", e => { if(ups.some(u => u.what.d && u.st
 
 /* ---------- 번호 ---------- */
 function setCode(v){ $("code").value = v; codeCheck(); }
-function codeCheck(){
+function codeCheck(){ eachAuto();
   const c = $("code").value.trim().replace(/번$/, "");
   const p = c && findProd(c);
   $("codePv").innerHTML = !c ? "" : p && !(editing && norm(editing.code) === norm(c))
@@ -503,14 +516,15 @@ async function submit(){
   if(overwrite && !name && exist.name) name = exist.name;   // 상품명 비우고 덮어쓰면 기존 상품명 유지
 
   const shot = photo, oldPh = exist && PH.get(exist.code, exist.name, exist.price), staleNo = PH.on && !!PH.all()[PH.codeKey(code)];
+  const each = STOCKED && $("each").checked ? 1 : 0;
   busy = true; $("go").disabled = true; $("go").textContent = "저장 중…";
-  const j = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: overwrite ? 1 : 0 });
+  const j = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: overwrite ? 1 : 0, each });
   busy = false; $("go").disabled = false; $("go").textContent = editing ? "수정 저장" : "등록";
 
   if(!j.ok){
     if(j.exists && confirm((j.msg || "이미 있는 번호예요") + "\n새로 입력한 내용으로 바꿀까요?")){
       busy = true; $("go").disabled = true;
-      const k = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: 1 });
+      const k = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: 1, each });
       busy = false; $("go").disabled = false;
       if(!k.ok){ toast(k.msg || "저장 실패", 3500); return; }
     } else { if(!j.exists) toast(j.msg || "저장 실패", 3500); return; }

@@ -6,8 +6,12 @@ window.LumiePhoto = (() => {
   const codeKey = c => String(c||"").trim().replace(/번$/,"").toUpperCase();
   const nm = s => String(s||"").replace(/\s+/g,"").toLowerCase();
   const plain = n => !nm(n) || nm(n) === "상품";
+  /* 방송 전에 미리 넣어둔 사진 (1/2 엘리자벳) — 번호와 상품명이 둘 다 같아야 붙음. 폰으로 새로 찍은 사진이 있으면 그게 우선 */
+  const FIX_BASE = "images/shoes0102/", FIX = { 1:"컴포트 우드솔 롱부츠", 2:"소가죽 루즈핏 앵클부츠", 3:"벨트포인트 컴포트 롱부츠", 4:"시그니처 소프트 스판앵클", 5:"통소가죽 레이스업 앵클부츠", 6:"소가죽 쿠션업 스니커즈", 7:"소가죽 폴라리스 앵클부츠", 8:"퍼 라인 빈티지벨트 미들부츠", 9:"라운드 베이직 앵클부츠", 10:"스웨이드 리본 플랫", 11:"스웨이드 진주 플랫", 12:"글로시 통굽 로퍼 롱부츠", 13:"스퀘어토 코지 롱부츠" };
+  function fixed(code, name){ const k = codeKey(code); return FIX[k] && nm(FIX[k]) === nm(name) ? { local: FIX_BASE + k + ".jpg", t: 1000 - Number(k) } : null; }
+  function get(code, name, price){ return shot(code, name, price) || fixed(code, name); }
   /* 번호는 방송마다 다시 쓰므로 번호만 같다고 붙이지 않음: 상품명이 같거나, 이름 없는 상품이면 가격까지 같아야 함 */
-  function get(code, name, price){
+  function shot(code, name, price){
     const v = map[codeKey(code)]; if(!v) return null;
     if(plain(name) && plain(v.n)) return Number(price) === Number(v.p) ? v : null;
     return nm(name) === nm(v.n) ? v : null;

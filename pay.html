@@ -324,7 +324,7 @@ footer{text-align:center;color:var(--sub);font-size:11.5px;margin-top:28px;lette
 <div class="overlay" id="dim"><div class="box" id="dimT">불러오는 중입니다…</div></div>
 <div class="toast" id="toast"></div>
 
-<script src="photo.js?v=1"></script>
+<script src="photo.js?v=2"></script>
 <script>
 /* ================= 설정 ================= */
 const CONFIG = {
@@ -332,7 +332,7 @@ const CONFIG = {
   SHIP: { normal: 4000, island: 7000, addl: 0 },
   FREE_SHIP_MIN: 150000,          // 이번 결제 상품이 이 금액 이상이면 무료배송
   FREE_SHIP_DAYS: ["2026-11-29", "2026-11-30"], // 이 날(한국시간)은 모든 주문 무료배송 — 끝나면 자동으로 원래 배송비
-  SHIP_DAY: { "2026-12-03": "12/7(월)", "2026-12-04": "12/7(월)" }, // 이 날(한국시간) 주문서는 출고일 안내 — 끝나면 자동으로 원래 안내
+  SHIP_DAY: { "2027-01-02": "1/4(월)~1/5(화) 순차", "2027-01-03": "1/4(월)~1/5(화) 순차" }, // 이 날(한국시간) 주문서는 출고일 안내 — 끝나면 자동으로 원래 안내
   LEAD_DAY: { "2026-12-06": "1~2주", "2026-12-09": "1~2주", "2026-12-10": "1~2주", "2026-12-16": "1~2주", "2026-12-17": "1~2주" },   // 이 날(한국시간) 주문서는 "출고까지 약 OO" 안내 — 끝나면 자동으로 원래 안내
   COUPONS: [{ hash: "3199f738bf4ebd35e567fc3c6531ecac8215be2519486044ddd33e15b41af195", amount: 5000, from: "2026-12-30", until: "2026-12-31" }],                    // 할인쿠폰 { hash: 번호의 SHA-256(대문자·공백제거), amount: 3000, from: "2026-12-26", until: "2026-12-26" } — 비우면 쿠폰칸 숨김
   CARD_VAT_RATE: 0.10,            // 카드결제 부가세 (상품금액 기준)
@@ -573,7 +573,7 @@ async function loadCat(fresh){
     if(!p.price && Number(r.price)) p.price = Number(r.price);
     const cs = splitList(r.color), ss = splitList(r.sizes);
     const out = !!r.soldout || (r.stock !== null && r.stock !== undefined && r.stock !== "" && Number(r.stock) <= 0);
-    (cs.length ? cs : [""]).forEach(c => (ss.length ? ss : [""]).forEach(z => p.combos.push({ c, z, out })));
+    (cs.length ? cs : [""]).forEach(c => (ss.length ? ss : [""]).forEach(z => p.combos.push({ c, z, out, left: r.st0 == null ? null : Math.max(0, Number(r.stock) || 0) })));   // left = 남은 수량 (재고 없는 상품은 null)
   });
   list.forEach(p => {
     p.colors = [...new Set(p.combos.map(x=>x.c))].filter(Boolean);
@@ -605,6 +605,9 @@ $("aRes").addEventListener("click", e => {
   if(e.target.closest("[data-free]")){ fShow($("aq").value); return; }
   const b = e.target.closest(".resbtn"); if(b && !b.disabled) pickProd(+b.dataset.p);
 });
+function leftOf(p, c, z){ const m = p.combos.filter(x => x.c===(c||"") && x.z===(z||"")); return !m.length || m.some(x => x.left == null) ? null : m.reduce((s,x) => s + x.left, 0); }
+// 주문 직전 남은 수량 다시 확인 — 서버가 6초 안에 답이 없으면 막지 않고 통과 (초과분은 서버가 ⚠️재고초과 로 표시)
+async function freshCat(){ return Promise.race([loadCat(true).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 6000))]); }
 function comboOut(c, z){ const m = CUR.combos.filter(x => (!c||x.c===c) && (!z||x.z===z)); return !m.length || m.every(x=>x.out); }
 function pickProd(i){
   CUR = CAT[i]; PC = CUR.colors.length === 1 ? CUR.colors[0] : ""; PS = CUR.sizes.length === 1 ? CUR.sizes[0] : ""; PQ = 1;
@@ -615,20 +618,32 @@ function pickProd(i){
   drawPick(); $("aPick").hidden = false;
   $("aPick").scrollIntoView({ behavior:"smooth", block:"nearest" });
 }
+function leftTag(z){ if(CUR.colors.length && !PC) return ""; const n = leftOf(CUR, PC, z); return n == null ? "" : n <= 0 ? " <small>품절</small>" : n <= 3 ? ` <small style="color:var(--danger)">${n}개 남음</small>` : ""; }
 function drawPick(){
   $("pColorWrap").hidden = !CUR.colors.length; $("pSizeWrap").hidden = !CUR.sizes.length;
   $("pColors").innerHTML = CUR.colors.map(c => `<button data-c="${esc(c)}" class="${c===PC?"on":""}" ${comboOut(c,"")?"disabled":""}>${esc(c)}</button>`).join("");
-  $("pSizes").innerHTML = CUR.sizes.map(z => `<button data-z="${esc(z)}" class="${z===PS?"on":""}" ${comboOut(PC,z)?"disabled":""}>${esc(z)}</button>`).join("");
+  $("pSizes").innerHTML = CUR.sizes.map(z => `<button data-z="${esc(z)}" class="${z===PS?"on":""}" ${comboOut(PC,z)?"disabled":""}>${esc(z)}${leftTag(z)}</button>`).join("");
   $("pQty").textContent = PQ;
 }
 $("pColors").addEventListener("click", e => { const b = e.target.closest("[data-c]"); if(!b) return; PC = b.dataset.c; if(PS && comboOut(PC,PS)) PS = ""; drawPick(); });
 $("pSizes").addEventListener("click", e => { const b = e.target.closest("[data-z]"); if(!b) return; PS = b.dataset.z; drawPick(); });
 $("qM").onclick = () => { PQ = Math.max(1, PQ-1); drawPick(); };
 $("qP").onclick = () => { PQ = Math.min(20, PQ+1); drawPick(); };
-$("aAdd").onclick = () => {
-  if(!CUR) return;
+$("aAdd").onclick = async () => {
+  if(!CUR || $("aAdd").disabled) return;
   if(CUR.colors.length && !PC){ alert("색상을 골라주세요."); return; }
   if(CUR.sizes.length && !PS){ alert("사이즈를 골라주세요."); return; }
+  if(leftOf(CUR, PC, PS) != null){
+    const key = CUR.code + "|" + CUR.name;
+    $("aAdd").disabled = true; dim(true, "남은 수량 확인 중…");
+    await freshCat(); dim(false); $("aAdd").disabled = false;
+    const now = CAT.find(p => p.code + "|" + p.name === key);
+    if(now){
+      CUR = now;
+      const have = MAN.filter(m => m.code===CUR.code && m.name===CUR.name && m.color===PC && m.size===PS).reduce((s,m) => s + m.qty, 0), n = leftOf(CUR, PC, PS);
+      if(n != null && PQ + have > n){ alert(n - have <= 0 ? (have ? "남은 수량을 이미 모두 담으셨어요." : "방금 품절됐어요. 다른 사이즈를 골라주세요.") : "남은 수량이 " + (n - have) + "개예요."); PQ = Math.max(1, Math.min(PQ, n - have)); drawPick(); return; }
+    }
+  }
   const opt = [PC, PS].filter(Boolean).join(" / ");
   const dup = DATA.items.some(it => SELECTABLE(it.status) && (String(it.code||"") === CUR.code || it.name === CUR.name) && (!PC || !it.color || it.color === PC));
   if(dup && !confirm("위 목록에 같은 상품이 이미 있어요.\n따로 한 장 더 주문하신 게 맞나요?\n(같은 상품이면 '취소'를 눌러주세요)")) return;
@@ -859,6 +874,19 @@ $("submit").onclick = async () => {
   if(!confirm(`상품 ${sel.length + MAN.length}개 · ${won(total)} (${PAY})${off ? " · 쿠폰 -" + won(off) : ""}\n\n수령인 ${$("cName").value}${cus ? " · 통관부호 " + cus : ""}\n${$("cAddr").value} ${$("cAddr2").value}${CUSTOMS ? "\n✈️ 해외배송이라 약 2주 걸려요." : ""}\n\n이 주소로 보내드릴까요?`)) return;
 
   sending = true; dim(true, "주문 넣는 중…");
+  // 직접 담은 상품 중 재고가 정해진 것: 그 사이 품절됐으면 빼고 다시 확인받음 (매니저가 넣은 주문은 이미 자리 잡혀 있음)
+  if(MAN.some(m => !m.free) && await freshCat()){
+    const gone = [], room = {};
+    MAN = MAN.filter(m => {
+      if(m.free) return true;
+      const p = CAT.find(x => x.code===m.code && x.name===m.name), n = p ? leftOf(p, m.color, m.size) : null; if(n == null) return true;
+      const k = [m.code, m.color, m.size].join("|"), r = room[k] = room[k] == null ? n : room[k];
+      if(r >= m.qty){ room[k] = r - m.qty; return true; }
+      gone.push(codeLabel(m.code) + " " + manOpt(m) + (r > 0 ? " → " + r + "개만 남음" : " → 품절"));
+      room[k] = 0; if(r > 0){ m.qty = r; return true; } return false;
+    });
+    if(gone.length){ dim(false); sending = false; saveMan(); renderMan(); alert("그 사이 남은 수량이 줄었어요.\n\n" + gone.join("\n") + "\n\n주문 목록을 고쳐놨으니 금액을 확인하고 다시 눌러주세요."); return; }
+  }
   curOid = makeOid();
   try{
     // 1) 고른 상품에 주문번호 찍기 (서버가 금액·주문내역을 다시 계산)

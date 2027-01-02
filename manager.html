@@ -73,7 +73,7 @@ td.num{text-align:right;white-space:nowrap}
 .st.결제완료{background:#e3efe4;color:var(--ok)}
 .st.취소{background:#f1ece6;color:#9b8f82}
 .st.저장중{background:#eee;color:#777}
-.st.저장실패{background:#fbe3e0;color:#b3261e}
+.st.저장실패,.st.품절{background:#fbe3e0;color:#b3261e}
 .st.확인필요{background:#fdebd3;color:#9a5a00}
 tr.pend td{color:#8a8178}
 .mini{background:#fff;border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer;margin-left:4px}
@@ -360,7 +360,23 @@ function init(){
   $("q").focus();
 }
 
-async function loadCatalog(){
+/* ---------- 사이즈별 남은 수량 (재고가 적힌 상품만) ----------
+   서버가 준 남은 수량과, 이 화면에 있는 주문(저장 중 포함)으로 센 값 중 작은 쪽 → 연달아 눌러도 초과 안 됨. null = 재고 관리 안 함 */
+function partOf(c, size){ return c.parts.find(x => x.sizes.some(z => norm(z) === norm(size))) || (c.parts.length === 1 && c.parts[0].sizes.length <= 1 ? c.parts[0] : null); }
+function partLeft(p, c, t){
+  if(t.st0 == null) return null;
+  if(t.soldout) return 0;
+  const mine = x => String(x.code) === String(p.code) && (t.each || norm(x.name) === norm(p.name)) && norm(x.color) === norm(c.name) && (!t.sizes.length || t.sizes.some(z => norm(z) === norm(x.size)));
+  const sum = a => a.filter(mine).reduce((s,x) => s + Number(x.qty||1), 0);
+  const wait = sum(PEND.filter(x => x.status==="저장중" || x.status==="확인필요")), here = sum(LIST.filter(x => x.status!=="취소" && x.status!=="주문취소"));
+  return Math.max(0, Math.min(t.stock - wait, t.st0 - t.dir - here - wait));
+}
+function leftOf(p, c, size){ if(!c || !c.parts) return null; const t = partOf(c, size); return t ? partLeft(p, c, t) : null; }
+function colorLeft(p, c){ if(!c.parts || !c.parts.length || c.parts.some(t => t.st0 == null)) return null; return c.parts.reduce((s,t) => s + partLeft(p, c, t), 0); }
+const isEach = code => /^\d+$/.test(code) && Number(code) >= 101 && CAT.some(p => p.colors.some(c => c.parts.some(t => t.st0 != null)));
+
+async function loadCatalog(quiet){
+  quiet = quiet === true;
   try{
     let data;
     for(let i = 0; ; i++){   // 구글 서버가 가끔 오류를 줘서 3번까지 다시 받음
@@ -375,7 +391,7 @@ async function loadCatalog(){
                    stock: Number(x.stock)||0, soldout: String(x.status||"").indexOf("품절")>-1,
                    sizes: String(x.sizeg||"").trim().toUpperCase()==="FREE" ? ["FREE"] : [], back: x.back }))
                : (data.ok ? data.rows : null);
-    if(!rows){ toast(data.msg || "상품 목록을 읽지 못했어요"); return; }
+    if(!rows){ if(!quiet) toast(data.msg || "상품 목록을 읽지 못했어요"); return; }
     const map = {}, order = [];
     rows.forEach(x => {
       const code = String(x.code||"").trim(), name = String(x.name||"").trim();
@@ -384,16 +400,25 @@ async function loadCatalog(){
       if(!map[key]){ map[key] = { code, name, back:String(x.back||""), sizes:[], colors:[] }; order.push(key); }
       const p = map[key];
       (x.sizes||[]).forEach(z => { if(!p.sizes.includes(z)) p.sizes.push(z); });
-      p.colors.push({ name:String(x.color||""), price:Number(x.price)||0, stock: x.stock==null ? null : Number(x.stock),
-                      soldout: !!x.soldout, sizes: x.sizes||[] });
+      // 사이즈마다 한 줄씩 적힌 상품은 같은 색상끼리 합침 (재고는 parts 에 줄별로)
+      let c = x.st0 != null ? p.colors.find(v => v.name === String(x.color||"")) : null;
+      if(!c){ c = { name:String(x.color||""), price:Number(x.price)||0, stock: null, soldout: true, sizes: [], parts: [] }; p.colors.push(c); }
+      (x.sizes||[]).forEach(z => { if(!c.sizes.includes(z)) c.sizes.push(z); });
+      c.soldout = c.soldout && !!x.soldout;
+      c.parts.push({ sizes: x.sizes||[], stock: Number(x.stock)||0, st0: x.st0==null ? null : Number(x.st0), dir: Number(x.dir)||0, soldout: !!x.soldout, each: !!x.each });
+      c.stock = x.stock==null ? null : c.parts.reduce((s,t) => s + t.stock, 0);
     });
     CAT = order.map(k => map[k]);
-    toast("상품 " + CAT.length + "개 불러옴");
+    if(cur){ const nw = CAT.find(p => p.code===cur.code && p.name===cur.name); if(nw){ cur = nw; renderColors(); renderSizes(); } }
+    if(!quiet) toast("상품 " + CAT.length + "개 불러옴");
     if(typeof ytRender === "function") ytRender();
     if(typeof qRenderList === "function") qRenderList();
-  }catch(e){ toast("상품 목록을 불러오지 못했어요"); }
+  }catch(e){ if(!quiet) toast("상품 목록을 불러오지 못했어요"); }
 }
-$("reloadCat").onclick = loadCatalog;
+$("reloadCat").onclick = () => loadCatalog();
+// 폰에서 등록한 낱장·고객이 직접 담은 수량이 자동으로 보이게 20초마다 다시 읽음
+let catBusy = false;
+setInterval(async () => { if(catBusy || SRC !== "cmtcat" || $("lock").style.display !== "none") return; catBusy = true; try{ await loadCatalog(true); }finally{ catBusy = false; } }, 20000);
 
 async function loadNicks(){
   try{
@@ -450,9 +475,9 @@ function renderColors(){
   if(!cols.length){ $("colors").innerHTML = `<span class="hint" style="margin:0">색상 없음</span>`; return; }
   if(cols.length===1 && !color) color = cols[0].name;
   $("colors").innerHTML = cols.map(c => {
-    const pend = pendingCount(cur.code, c.name);
-    const out = c.soldout || (c.stock!=null && c.stock<=0 && cur.back!=="미송가능");
-    const info = [c.soldout ? "품절" : (c.stock==null ? "" : "재고 " + c.stock), pend ? "댓글 " + pend : ""].filter(Boolean).join(" · ");
+    const lf = colorLeft(cur, c), pend = lf == null ? pendingCount(cur.code, c.name) : 0;
+    const out = lf != null ? lf <= 0 : c.soldout || (c.stock!=null && c.stock<=0 && cur.back!=="미송가능");
+    const info = lf != null ? (lf > 0 ? "남음 " + lf : "품절") : [c.soldout ? "품절" : (c.stock==null ? "" : "재고 " + c.stock), pend ? "댓글 " + pend : ""].filter(Boolean).join(" · ");
     return `<button class="chip${c.name===color?" on":""}${out?" out":""}" data-c="${esc(c.name)}">${esc(c.name)}${info?`<small>${info}</small>`:""}</button>`;
   }).join("");
 }
@@ -468,7 +493,9 @@ $("colors").addEventListener("click", e => {
 function renderSizes(){
   const c = cur && cur.colors.find(x => x.name===color);
   const list = (c && c.sizes.length ? c.sizes : (cur ? cur.sizes : []));
-  $("sizes").innerHTML = list.length > 1 ? list.map(z => `<button class="chip${z===$("size").value?" on":""}" data-z="${esc(z)}">${esc(z)}</button>`).join("") : "";
+  const lf = z => c ? leftOf(cur, c, z) : null;
+  $("sizes").innerHTML = list.length > 1 || (list.length && lf(list[0]) != null) ? list.map(z => { const n = lf(z);
+    return `<button class="chip${z===$("size").value?" on":""}${n!=null&&n<=0?" out":""}" data-z="${esc(z)}">${esc(z)}${n==null?"":`<small>${n>0?n:"품절"}</small>`}</button>`; }).join("") : "";
 }
 $("sizes").addEventListener("click", e => { const b = e.target.closest("[data-z]"); if(!b) return; $("size").value = b.dataset.z; renderSizes(); $("addBtn").focus(); });
 $("size").addEventListener("input", renderSizes);
@@ -507,6 +534,8 @@ function addOrder(){
   if(!manual && cur && cur.colors.some(c=>c.name) && !col){ toast("색상을 고르세요"); return Promise.resolve(false); }
   if(!size){ toast("사이즈를 입력하세요 (없으면 FREE)"); $("size").focus(); return Promise.resolve(false); }
   if(price < 100){ toast("단가를 확인하세요"); $("price").focus(); return Promise.resolve(false); }
+  if(!manual && cur){ const lf = leftOf(cur, cur.colors.find(c => c.name===color), size);
+    if(lf != null && qty > lf){ toast("⛔ " + label(code) + " " + optText(col, size) + (lf > 0 ? " — " + lf + "개만 남았어요" : " — 품절이에요"), 4000); return Promise.resolve(false); } }
 
   const params = { nick, code, name, color: col, size, qty, price, memo: $("memo").value.trim() };
   const ytRow = ytPendingRow; ytPendingRow = 0;
@@ -543,6 +572,12 @@ async function savePend(tmp){
     toast("저장됨 · " + tmp.nick, 1200);
     return { id: lastAddedId };
   }
+  if(j && j.soldout){   // 그 사이 다른 주문이 먼저 들어간 경우 (서버가 막음)
+    tmp.status = "품절"; tmp.msg = j.msg; await loadCatalog(true); renderList(); renderColors(); renderSizes();
+    toast("⛔ " + tmp.nick + "님 " + label(tmp.code) + " " + optText(tmp.color, tmp.size) + " — " + j.msg, 5000);
+    if(tmp._yt){ const y = YT.find(v => v.r===tmp._yt); if(y){ y.st = ""; ytRender(); } ytApi("ylcmark", { r: tmp._yt, st:"" }); tmp._yt = 0; }
+    return false;
+  }
   // 시간 초과는 실제로 저장됐을 수도 있음 → 목록 새로고침 때 같은 주문 보이면 자동으로 지움
   tmp.status = j && j._timeout ? "확인필요" : "저장실패";
   tmp.msg = (j && j.msg) || "저장 실패";
@@ -571,7 +606,7 @@ async function loadListNow(){
       PEND = PEND.filter(p => { if(p.status !== "확인필요") return true;
         const hit = findSaved(p); if(!hit) return true;
         USED.add(hit.id); if(p._yt) ytMarkDone(p._yt, hit.id); return false; });
-      renderList(); renderColors();
+      renderList(); renderColors(); if(cur) renderSizes();
     }
   }catch(e){}
 }
@@ -618,7 +653,7 @@ $("rows").addEventListener("click", async e => {
   if(!undo && !confirm(`${x.nick}님 ${label(x.code)} ${x.name} ${optText(x.color,x.size)} 주문을 취소할까요?`)) return;
   const j = await api("cmtcancel", { id, undo: undo ? 1 : 0 });
   if(!j.ok){ toast(j.msg || "처리 실패"); return; }
-  x.status = undo ? "미결제" : "취소"; renderList(); renderColors();
+  x.status = undo ? "미결제" : "취소"; renderList(); renderColors(); loadCatalog(true);
 });
 
 /* ================= 방송 중 상품 등록 ================= */
@@ -637,7 +672,7 @@ async function qAddProd(overwrite){
   qBusy = true; $("qAdd").disabled = true;
   try{
     const j = await api("ylcprod", { code, name: $("qName").value.trim(), price,
-      colors: $("qColors").value.trim(), sizes: $("qSizes").value.trim(), overwrite: overwrite ? 1 : 0 });
+      colors: $("qColors").value.trim(), sizes: $("qSizes").value.trim(), overwrite: overwrite ? 1 : 0, each: isEach(code) ? 1 : 0 });
     if(!j.ok){
       if(j.exists && confirm(j.msg + "\n새로 입력한 내용으로 바꿀까요?")){ qBusy = false; $("qAdd").disabled = false; return qAddProd(true); }
       if(!j.exists) toast(j.msg || "등록 실패");
@@ -820,6 +855,9 @@ function ytParse(text){
   const q = raw.match(/(\d+)\s*(개|장|벌|켤레|세트)/) || raw.match(/[xX×*]\s*(\d+)/);
   if(q){ const v = parseInt(q[1],10); if(v>=1 && v<=20) out.qty = v; }
 
+  const lf = out.size ? leftOf(p, col || (!cols.length ? p.colors[0] : null), out.size) : null;
+  if(lf != null && out.qty > lf && !out.flags.includes("품절")) out.flags.push("품절");
+
   out.price = (col && col.price) || (p.colors[0] && p.colors[0].price) || 0;
   // 주문 단어는 없지만 번호·색상·사이즈가 다 있는 댓글 ("41번 화이트 3사이즈") → 후보로 보여주고 사람이 확정 (자동 확정 X)
   out.maybe = !!(!out.order && out.p && (!cols.length || out.color) && out.size && !out.why.length && !out.flags.length
@@ -948,6 +986,8 @@ function ytAutoSkip(x, c){
                         && String(o.color||"")===String(c.color||"") && norm(o.size)===norm(c.size));
   if(dup) return "중복?";
   const col = c.p.colors.find(v => v.name===c.color) || c.p.colors[0];
+  const lf = leftOf(c.p, col, c.size);
+  if(lf != null) return c.qty > lf ? "품절" : "";
   if(col && col.stock!=null && pendingCount(c.p.code, col.name) + c.qty > col.stock && c.p.back!=="미송가능") return "재고 확인";
   return "";
 }
@@ -979,6 +1019,7 @@ async function ytAutoChange(x){
     const sizes = (col.sizes && col.sizes.length) ? col.sizes : c.p.sizes;
     if(sizes.length > 1 && !sizes.some(z => norm(z) === norm(newSize))) return "사이즈 확인";
     if(String(newColor) === String(o.color || "") && norm(newSize) === norm(o.size)) return "변경 없음";
+    const lf = leftOf(c.p, col, newSize); if(lf != null && Number(o.qty||1) > lf) return "품절";
     add = { nick: o.nick, code: o.code, name: o.name, color: newColor, size: newSize, qty: o.qty,
             price: col.price || o.price, memo: "[자동변경] " + raw + " (이전: " + optText(o.color, o.size) + ")" };
   }
