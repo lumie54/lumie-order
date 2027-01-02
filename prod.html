@@ -300,7 +300,7 @@ async function loadCatalog(first){
       const p = map[key];
       (x.sizes||[]).forEach(z => { if(!p.sizes.includes(z)) p.sizes.push(z); });
       if(x.color && !p.colors.includes(String(x.color))) p.colors.push(String(x.color));
-      if(x.each) p.each = true;
+      if(x.each){ p.each = true; p.per = Math.max(p.per || 1, Number(x.st0) || 1); }   // per = 사이즈마다 몇 켤레
       if(x.st0 != null){ p.left = (p.left || 0) + Number(x.stock || 0); }
       if(!p.price) p.price = Number(x.price)||0;
     });
@@ -320,7 +320,9 @@ function eachAuto(){
   const c = $("code").value.trim().replace(/번$/, "");
   if(eachAuto.c === c) return; eachAuto.c = c;
   const p = findProd(c);
+  const was = $("each").checked;
   $("each").checked = STOCKED && (p ? !!p.each : /^\d+$/.test(c) && Number(c) >= 101);
+  if(!was && $("each").checked) eachFresh(); else sizeTip();
 }
 function nextCode(){
   let mx = STOCKED ? 100 : 0;
@@ -467,17 +469,26 @@ function renderSizes(){
   const preset = CONFIG.SIZES.find(s => s.value === sizeVal);
   $("sizeChips").innerHTML = CONFIG.SIZES.map(s => `<button class="chip${preset && s.value === sizeVal ? " on" : ""}" data-v="${esc(s.value)}">${esc(s.label)}</button>`).join("")
     + `<button class="chip add${!preset ? " on" : ""}" id="sizeMore">직접 입력</button>`;
-  $("sizeSel").innerHTML = "보낼 사이즈: <b>" + esc(sizeVal || "FREE") + "</b>";
+  sizeTip();
 }
+const isEachNow = () => STOCKED && $("each").checked;
+function sizeTip(){ $("sizeSel").innerHTML = !sizeVal && isEachNow() ? '<b style="color:var(--danger)">👟 사이즈를 넣어주세요</b>' : "보낼 사이즈: <b>" + esc(sizeVal || "FREE") + "</b>"; }
+// 낱장은 켤레마다 사이즈가 다르므로 앞 상품 사이즈를 물려받지 않고 빈칸으로 시작
+function openSize(){ $("sizeCust").classList.add("show"); $("sizeIn").value = sizeVal; }
+function eachFresh(){ if(!editing && isEachNow()){ sizeVal = ""; renderSizes(); openSize(); } }
 $("sizeChips").addEventListener("click", e => {
   const b = e.target.closest(".chip"); if(!b) return;
-  if(b.id === "sizeMore"){ $("sizeCust").classList.add("show"); $("sizeIn").value = sizeVal; $("sizeIn").focus(); return; }
-  sizeVal = b.dataset.v; ls.set("lumie_prod_size", sizeVal); $("sizeCust").classList.remove("show"); renderSizes();
+  if(b.id === "sizeMore"){ openSize(); $("sizeIn").focus(); $("sizeIn").select(); return; }
+  sizeVal = b.dataset.v; if(!isEachNow()) ls.set("lumie_prod_size", sizeVal); $("sizeCust").classList.remove("show"); renderSizes();
 });
+const typedSize = () => $("sizeIn").value.split(/[,，\/\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean).join(",").replace(/^FREE$/, "");
 function applySize(){
-  sizeVal = $("sizeIn").value.split(/[,，\/\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean).join(",").replace(/^FREE$/, "");
-  ls.set("lumie_prod_size", sizeVal); $("sizeCust").classList.remove("show"); renderSizes();
+  sizeVal = typedSize();
+  if(!isEachNow()) ls.set("lumie_prod_size", sizeVal); $("sizeCust").classList.remove("show"); renderSizes();
 }
+// 치는 대로 바로 반영 — [적용]을 안 눌러도 이 사이즈로 등록됨
+$("sizeIn").addEventListener("input", () => { sizeVal = typedSize(); if(!isEachNow()) ls.set("lumie_prod_size", sizeVal); renderSizes(); });
+$("each").addEventListener("change", sizeTip);
 $("sizeOk").onclick = applySize;
 $("sizeIn").addEventListener("keydown", e => { if(e.key === "Enter" && !e.isComposing){ e.preventDefault(); applySize(); } });
 
@@ -492,7 +503,7 @@ function startEdit(p){
   const sv = p.sizes.filter(s => s.toUpperCase() !== "FREE").join(",");
   // 서버가 225~250 을 펼쳐서 돌려주므로, 신발 프리셋과 같으면 프리셋으로 표시
   sizeVal = /^2\d\d(,2\d\d){5,}$/.test(sv) && sv === "225,230,235,240,245,250" ? "225~250" : sv;
-  renderSizes();
+  renderSizes(); if(p.each) openSize(); else $("sizeCust").classList.remove("show");
   $("name").value = p.name || "";
   $("go").textContent = "수정 저장"; $("go").classList.add("edit");
   $("done").classList.remove("show");
@@ -507,7 +518,22 @@ function endEdit(){
 }
 $("cancelEdit").onclick = endEdit;
 function resetForm(code){
-  setCode(code); $("price").value = ""; pricePv(); colors = []; renderColors(); $("name").value = "";
+  setCode(code); $("price").value = ""; pricePv(); colors = []; renderColors(); $("name").value = ""; eachFresh();
+}
+/* 낱장을 고치면(사이즈·가격) 이미 들어간 미결제 주문도 같이 바꿈 — 서버에 수정 기능이 없어 취소 후 다시 넣음 */
+async function syncOrders(code, old, size, price){
+  const os = old.sizes[0] || "FREE", ns = size || "FREE";
+  if(!old.each || old.sizes.length > 1 || ns.includes(",") || (norm(os) === norm(ns) && Number(old.price) === price)) return;
+  const l = await api("cmtlist", { hours: 24 }); if(!l.ok){ alert("상품은 고쳤는데 주문을 확인하지 못했어요. 매니저 화면에서 " + label(code) + " 주문을 확인해주세요."); return; }
+  const mine = (l.items || []).filter(o => norm(o.code) === norm(code) && o.status !== "취소" && o.status !== "주문취소" && norm(o.size || "FREE") === norm(os)), done = [], bad = [];
+  for(const o of mine){
+    if(o.status !== "미결제"){ bad.push(o.nick + "님 (" + o.status + ")"); continue; }
+    const c = await api("cmtcancel", { id: o.id, undo: 0 }); if(!c.ok){ bad.push(o.nick + "님 (" + (c.msg || "실패") + ")"); continue; }
+    const a = await api("cmtadd", { nick: o.nick, code: o.code, name: o.name, color: o.color, size: ns, qty: o.qty, price: Number(o.price) === Number(old.price) ? price : o.price, memo: o.memo });
+    if(a.ok) done.push(o.nick); else bad.push(o.nick + "님 (다시 넣기 실패: " + (a.msg || "") + ")");
+  }
+  if(done.length){ $("done").innerHTML += "<br>🔄 " + esc(done.join(", ")) + "님 주문도 바꿨어요 → " + esc(ns) + " · " + won(price); }
+  if(bad.length) alert(label(code) + " 상품은 고쳤는데 아래 주문은 못 바꿨어요. 매니저 화면에서 확인해주세요.\n\n" + bad.join("\n"));
 }
 
 /* ---------- 등록 ---------- */
@@ -527,15 +553,16 @@ async function submit(){
   if(overwrite && !name && exist.name) name = exist.name;   // 상품명 비우고 덮어쓰면 기존 상품명 유지
 
   const shot = photo, oldPh = exist && PH.get(exist.code, exist.name, exist.price), staleNo = PH.on && !!PH.all()[PH.codeKey(code)];
-  const each = STOCKED && $("each").checked ? 1 : 0;
+  const each = isEachNow() ? 1 : 0, stock = each && exist && exist.each ? exist.per : "", wasP = isEdit && exist ? { each: exist.each, sizes: exist.sizes.slice(), price: exist.price } : null, sentSize = sizeVal;
+  if(each && !sizeVal && !confirm("사이즈가 비어 있어요. 사이즈 없이(FREE) 저장할까요?")){ openSize(); $("sizeIn").focus(); return; }
   busy = true; $("go").disabled = true; $("go").textContent = "저장 중…";
-  const j = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: overwrite ? 1 : 0, each });
+  const j = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: overwrite ? 1 : 0, each, stock });
   busy = false; $("go").disabled = false; $("go").textContent = editing ? "수정 저장" : "등록";
 
   if(!j.ok){
     if(j.exists && confirm((j.msg || "이미 있는 번호예요") + "\n새로 입력한 내용으로 바꿀까요?")){
       busy = true; $("go").disabled = true;
-      const k = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: 1, each });
+      const k = await api("ylcprod", { code, name, price, colors: colors.join(","), sizes: sizeVal, overwrite: 1, each, stock });
       busy = false; $("go").disabled = false;
       if(!k.ok){ toast(k.msg || "저장 실패", 3500); return; }
     } else { if(!j.exists) toast(j.msg || "저장 실패", 3500); return; }
@@ -553,6 +580,7 @@ async function submit(){
               ` · ${esc(colors.join(", ") || "색상 없음")} · ${esc(sizeVal || "FREE")}${name ? " · " + esc(name) : ""}`;
   $("done").innerHTML = msg; $("done").classList.add("show");
   toast(label(code) + (overwrite ? " 수정됨" : " 등록됨"));
+  if(wasP){ busy = true; $("go").disabled = true; $("go").textContent = "주문 맞추는 중…"; try{ await syncOrders(code, wasP, sentSize, price); }finally{ busy = false; $("go").disabled = false; } }
 
   const wasEdit = !!editing;
   if(wasEdit){ editing = null; $("form").classList.remove("editing"); $("go").textContent = "등록"; $("go").classList.remove("edit"); sizeVal = ls.get("lumie_prod_size", ""); renderSizes(); }
